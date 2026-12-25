@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Annotated
@@ -240,6 +241,103 @@ def _run_extractors(
     return pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors
 
 
+# Each analysis can hold several copies of a 25 MB file, so only two run at once.
+_analysis_slots = threading.BoundedSemaphore(2)
+
+
+def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
+    """Every synchronous step of an analysis. Called in a worker thread."""
+    with _analysis_slots:
+        # 2. Detect file type.
+        try:
+            file_type = detect_mod.detect(data)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("analyze: detect raised: %s", e.__class__.__name__)
+            file_type = FileType(
+                detected="unknown",
+                magic_hex=data[:16].hex() if data else "",
+                confidence="fallback",
+            )
+
+        # 3. Per-type + cross-cutting extractors.
+        text = strings_mod.full_text(data)
+        pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors = _run_extractors(
+            data,
+            file_type,
+            text,
+        )
+
+        # 4. The file's OWN digests. They join the hashes sent to reputation
+        # lookups only; the displayed ``iocs`` keep listing extracted indicators.
+        # No threat-intel feed is consulted (``threat_feed_checked`` is False).
+        file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - identity digest only
+        file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 - identity digest only
+        intel_iocs = iocs.model_copy(
+            update={"hashes": list({*(h.lower() for h in iocs.hashes), sha, file_md5, file_sha1})}
+        )
+
+        # 4b. Per-IOC descriptors ("what it is / what it's used for"). Deterministic,
+        # near-zero cost — built from OS-artifact + CTI + self-evaluated-context +
+        # type signals. ``classify_ioc_contexts`` is the same per-IOC judgment the
+        # triage prompt uses (malware/contact/neutral); we reconcile it into the
+        # descriptor so the analyst sees why an indicator was weighted. Both calls
+        # never raise, but the whole step is wrapped so a presentational miss can
+        # never 500 a scan.
+        try:
+            ioc_contexts = classify_ioc_contexts(iocs, string_hits)
+            ioc_descriptors = describe_iocs(iocs, [], ioc_contexts)
+        except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
+            logger.warning("analyze: describe_iocs raised: %s", e.__class__.__name__)
+            ioc_descriptors = {}
+
+        # 4c. Known-good OS-binary trust anchor. An exact sha256 match against the
+        # curated allowlist (enrichment.known_good) is the ONE signal that grants a
+        # clean verdict without the model: the upload is byte-for-byte a known file.
+        trusted_os_binary = False
+        trust_reason: str | None = None
+        kg = known_good.lookup(sha)
+        if kg is not None:
+            trusted_os_binary = True
+            signer_note = f", signed “{kg.signer}”" if kg.signer else ""
+            trust_reason = (
+                f"Known-good operating-system binary: sha256 matches {kg.name} "
+                f"from {kg.os_build}{signer_note}. Verified clean by exact content "
+                f"hash."
+            )
+
+        # 4d. LOLBAS / living-off-the-land detection mapped to MITRE ATT&CK.
+        # Deterministic substring scan over the sample's strings / imports /
+        # filename. Advisory — a corroborating signal for triage, never a verdict
+        # alone. Never raises (the detector is internally guarded), but wrapped here
+        # too so a presentational miss can never 500 a scan. Built BEFORE envelope
+        # assembly so the triage chain (5b) sees it.
+        try:
+            lolbas_hits = detect_lolbas(
+                filename=safe_name, pe=pe_info, strings=string_hits, text=text
+            )
+        except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
+            logger.warning("analyze: detect_lolbas raised: %s", e.__class__.__name__)
+            lolbas_hits = []
+
+        return {
+            "file_type": file_type,
+            "pe": pe_info,
+            "ole": ole_info,
+            "pdf": pdf_info,
+            "strings": string_hits,
+            "iocs": iocs,
+            "yara_hits": yara_hits,
+            "errors": errors,
+            "intel_iocs": intel_iocs,
+            "file_md5": file_md5,
+            "file_sha1": file_sha1,
+            "ioc_descriptors": ioc_descriptors,
+            "trusted_os_binary": trusted_os_binary,
+            "trust_reason": trust_reason,
+            "lolbas_hits": lolbas_hits,
+        }
+
+
 # --------------------------------------------------------------------------- #
 # Route                                                                       #
 # --------------------------------------------------------------------------- #
@@ -261,47 +359,9 @@ async def analyze(
     safe_name = _safe_filename(file.filename)
     safe_ctype = _safe_content_type(file.content_type)
 
-    # 2. Detect file type.
-    try:
-        file_type = detect_mod.detect(data)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("analyze: detect raised: %s", e.__class__.__name__)
-        file_type = FileType(
-            detected="unknown",
-            magic_hex=data[:16].hex() if data else "",
-            confidence="fallback",
-        )
-
-    # 3. Per-type + cross-cutting extractors.
-    text = strings_mod.full_text(data)
-    pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors = _run_extractors(
-        data,
-        file_type,
-        text,
-    )
-
-    # 4. The file's OWN digests. They join the hashes sent to reputation
-    # lookups only; the displayed ``iocs`` keep listing extracted indicators.
-    # No threat-intel feed is consulted (``threat_feed_checked`` is False).
-    file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - identity digest only
-    file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 - identity digest only
-    intel_iocs = iocs.model_copy(
-        update={"hashes": list({*(h.lower() for h in iocs.hashes), sha, file_md5, file_sha1})}
-    )
-
-    # 4b. Per-IOC descriptors ("what it is / what it's used for"). Deterministic,
-    # near-zero cost — built from OS-artifact + CTI + self-evaluated-context +
-    # type signals. ``classify_ioc_contexts`` is the same per-IOC judgment the
-    # triage prompt uses (malware/contact/neutral); we reconcile it into the
-    # descriptor so the analyst sees why an indicator was weighted. Both calls
-    # never raise, but the whole step is wrapped so a presentational miss can
-    # never 500 a scan.
-    try:
-        ioc_contexts = classify_ioc_contexts(iocs, string_hits)
-        ioc_descriptors = describe_iocs(iocs, [], ioc_contexts)
-    except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
-        logger.warning("analyze: describe_iocs raised: %s", e.__class__.__name__)
-        ioc_descriptors = {}
+    # 2-4. CPU-bound work runs off the event loop, so that a slow or hostile
+    # file cannot stall health checks and report reads.
+    static = await run_in_threadpool(_static_analysis, data, sha, safe_name)
 
     # 4b-rep. External IOC reputation enrichment (AbuseIPDB / OTX / abuse.ch).
     # Flag-gated (ANALYZE_REPUTATION_ENABLED, default off) and skips silently
@@ -311,43 +371,14 @@ async def analyze(
     # verdict is never driven solely by a reputation hit; it feeds the LLM
     # triage context alongside CTI.
     try:
-        ioc_reputation = await enrich_reputation(intel_iocs)
+        ioc_reputation = await enrich_reputation(static["intel_iocs"])
         # The exact IOC values that were queried (gated + budget-capped). Lets
         # the report distinguish "queried, no records" from "not checked".
-        reputation_checked = reputation_candidate_values(intel_iocs)
+        reputation_checked = reputation_candidate_values(static["intel_iocs"])
     except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
         logger.warning("analyze: enrich_reputation raised: %s", e.__class__.__name__)
         ioc_reputation = []
         reputation_checked = []
-
-    # 4c. Known-good OS-binary trust anchor. An exact sha256 match against the
-    # curated allowlist (enrichment.known_good) is the ONE signal that grants a
-    # clean verdict without the model: the upload is byte-for-byte a known file.
-    trusted_os_binary = False
-    trust_reason: str | None = None
-    kg = known_good.lookup(sha)
-    if kg is not None:
-        trusted_os_binary = True
-        signer_note = f", signed “{kg.signer}”" if kg.signer else ""
-        trust_reason = (
-            f"Known-good operating-system binary: sha256 matches {kg.name} "
-            f"from {kg.os_build}{signer_note}. Verified clean by exact content "
-            f"hash."
-        )
-
-    # 4d. LOLBAS / living-off-the-land detection mapped to MITRE ATT&CK.
-    # Deterministic substring scan over the sample's strings / imports /
-    # filename. Advisory — a corroborating signal for triage, never a verdict
-    # alone. Never raises (the detector is internally guarded), but wrapped here
-    # too so a presentational miss can never 500 a scan. Built BEFORE envelope
-    # assembly so the triage chain (5b) sees it.
-    try:
-        lolbas_hits = detect_lolbas(
-            filename=safe_name, pe=pe_info, strings=string_hits, text=text
-        )
-    except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
-        logger.warning("analyze: detect_lolbas raised: %s", e.__class__.__name__)
-        lolbas_hits = []
 
     # 4e. Related threat-intel indicators. Reconciles enrichment-derived
     # indicators (curated CTI + community reputation pivots) that are NOT in the
@@ -361,7 +392,7 @@ async def analyze(
         related_indicators = build_related_indicators(
             cti_hits=[],
             ioc_reputation=ioc_reputation,
-            extracted=iocs,
+            extracted=static["iocs"],
             self_sha256=sha,
         )
     except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
@@ -374,28 +405,28 @@ async def analyze(
     result = AnalysisResult(
         sha256=sha,
         size_bytes=size,
-        file_md5=file_md5,
-        file_sha1=file_sha1,
+        file_md5=static["file_md5"],
+        file_sha1=static["file_sha1"],
         filename=safe_name,
         content_type=safe_ctype,
         received_at=received_at,
-        file_type=file_type,
-        pe=pe_info,
-        ole=ole_info,
-        pdf=pdf_info,
-        strings=string_hits,
-        iocs=iocs,
-        yara_hits=yara_hits,
-        ioc_descriptors=ioc_descriptors,
+        file_type=static["file_type"],
+        pe=static["pe"],
+        ole=static["ole"],
+        pdf=static["pdf"],
+        strings=static["strings"],
+        iocs=static["iocs"],
+        yara_hits=static["yara_hits"],
+        ioc_descriptors=static["ioc_descriptors"],
         ioc_reputation=ioc_reputation,
         reputation_checked=reputation_checked,
         related_indicators=related_indicators,
-        lolbas_hits=lolbas_hits,
-        trusted_os_binary=trusted_os_binary,
-        trust_reason=trust_reason,
+        lolbas_hits=static["lolbas_hits"],
+        trusted_os_binary=static["trusted_os_binary"],
+        trust_reason=static["trust_reason"],
         verdict=None,  # filled by #19 chain below (skipped if trusted_os_binary)
         latency_ms=int((time.monotonic() - started) * 1000),
-        errors=errors,
+        errors=static["errors"],
     )
 
     # 5b. #19 LLM verdict chain. Best-effort — failures never bubble to the

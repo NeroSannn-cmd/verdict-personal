@@ -46,6 +46,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -234,17 +235,32 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
 
         # ---- Sections + entropy ----
         try:
+            # Headers may point many sections at the same bytes. Measure each
+            # range once, and stop after twice the file's size in total.
+            measured: dict[tuple[int, int], float] = {}
+            budget = 2 * len(data)
+            skipped = 0
             for sec in (pe.sections or [])[:_MAX_SECTIONS]:
                 name = _decode_section_name(sec.Name)
-                raw_data = sec.get_data()
-                ent = _entropy(raw_data) if raw_data else 0.0
+                key = (int(sec.PointerToRawData), int(sec.SizeOfRawData))
+                ent = measured.get(key)
+                if ent is None and key[1] <= budget:
+                    raw_data = sec.get_data()
+                    budget -= len(raw_data)
+                    ent = measured[key] = _entropy(raw_data) if raw_data else 0.0
+                elif ent is None:
+                    skipped += 1
                 info.sections.append(
                     {
                         "name": name,
                         "virtual_size": int(sec.Misc_VirtualSize),
                         "raw_size": int(sec.SizeOfRawData),
-                        "entropy": round(ent, 3),
+                        "entropy": None if ent is None else round(ent, 3),
                     }
+                )
+            if skipped:
+                errors.append(
+                    f"pe.sections: entropy skipped for {skipped} overlapping sections"
                 )
         except Exception as e:  # noqa: BLE001
             errors.append(f"pe.sections: {e.__class__.__name__}")
@@ -389,18 +405,13 @@ def _entropy(data: bytes) -> float:
     """Shannon entropy in bits/byte. 0 = constant, ~8 = uniform random.
     > 7.0 is the conventional packed-or-encrypted threshold; > 7.5 is strong.
 
-    Vectorised would be marginally faster with numpy but adds a heavy dep
-    for a function that runs on (typically) <1 MB per section.
     """
     if not data:
         return 0.0
-    counts = [0] * 256
-    for b in data:
-        counts[b] += 1
     n = len(data)
     ent = 0.0
-    for c in counts:
-        if c:
-            p = c / n
-            ent -= p * math.log2(p)
+    # Counter counts in C, several times faster than a Python loop.
+    for c in Counter(data).values():
+        p = c / n
+        ent -= p * math.log2(p)
     return ent
