@@ -18,6 +18,12 @@
 | 2026-12-25 | Keep reports in SQLite (stdlib), one row per analysis under a random `analysis_id`; newest 200 and at most 64 MiB of report JSON | Keep them in memory, keyed by sha256 | Reports survive a restart, and two uploads of the same bytes no longer share a filename or summary. Cost: data derived from samples is now on disk, unencrypted. `secure_delete` and `auto_vacuum` stop evicted rows lingering in the file |
 | 2026-12-25 | Look reports and detection packs up by `analysis_id` only; remove the sha256 lookup | Keep both | A hash lookup returns someone else's filename to anyone holding the same file, and the detection pack quotes the filename |
 | 2026-12-25 | A failed save still returns the report, with `analysis_id` null | Fail the upload | A finished analysis should not be lost to a locked or damaged file |
+| 2026-12-25 | Indicator, LOLBAS and behaviour scans read all printable text; report lists stay capped and `errors[]` says when something was cut | Raise the 2048-string cap | Any fixed cap can be padded past. Cost: a 25 MB file can take about 11 s |
+| 2026-12-25 | Run static analysis in worker threads, two at a time, and scan text in 256 KiB pieces | A separate worker process | Keeps one process. Cost: a single step can still hold other requests for under a second |
+| 2026-12-25 | The model's string search matches literal text only | Run regexes with a timeout | The pattern is written by a model that reads attacker text, and `re` has no timeout |
+| 2026-12-25 | A 422 names the field and error type, not the submitted value | FastAPI's default body | The default echoes file content back |
+| 2026-12-25 | Rules link to `/report/{analysis_id}` | Keep the sha256 link, or none | The sha256 route no longer exists |
+| 2026-12-25 | Remove the sync script's Discord alert | Keep it as an option | It read `apps/api/.env`, and nothing here schedules it |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
