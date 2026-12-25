@@ -121,7 +121,7 @@ _REL_TAG_RE = re.compile(
 # look-behind every position in a long run is tried, which is quadratic.
 _REL_ATTR_RE = re.compile(r"""(?<![\w:.-])([\w:.-]++)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
 # External targets that reach the network. "mhtml:" wraps a web address.
-_REMOTE_PREFIXES = ("http://", "https://", "\\\\", "file:", "mhtml:")
+_REMOTE_PREFIXES = ("http://", "https://", "ftp://", "ftps://", "//", "\\\\", "file:", "mhtml:")
 _MAX_TARGET_LEN = 2048
 _MAX_RELS_URLS = 32
 

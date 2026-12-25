@@ -101,3 +101,16 @@ def test_many_unreadable_parts_are_reported_once() -> None:
     errors: list[str] = []
     office._extract_external_relationships(bytes(data), errors)
     assert len(errors) == 1 and "unreadable" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["//a.example.com/share/t", "ftp://a.example.com/t", "FTPS://a.example.com/t"],
+)
+def test_protocol_relative_and_ftp_targets_are_reported(target: str) -> None:
+    assert office._external_urls(_rel(target).encode()) == [target]
+
+
+@pytest.mark.parametrize("target", ["/word/styles.xml", "styles.xml", "ftp.txt", "../a.dotm"])
+def test_a_local_external_target_is_not_reported(target: str) -> None:
+    assert office._external_urls(_rel(target).encode()) == []
