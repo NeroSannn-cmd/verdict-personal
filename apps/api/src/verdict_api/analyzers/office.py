@@ -109,14 +109,20 @@ _SUSPICIOUS_REGEX = re.compile("|".join(_SUSPICIOUS_PATTERNS), re.IGNORECASE)
 # OOXML external-relationship sniff. The interesting bit is rels of type
 # `oleObject` or `attachedTemplate` pointing at http(s) URLs (remote
 # template injection / remote OLE).
-_RELS_FILENAME_RE = re.compile(r"\.rels$")
+_RELS_FILENAME_RE = re.compile(r"\.rels$", re.IGNORECASE)
 # A whole <Relationship> tag, then each attribute in it. Attributes may come in
 # any order and use either quote. "<" cannot appear inside a tag, which keeps
-# the match linear on unterminated input.
+# the match linear on unterminated input. The repeats are possessive: a
+# backtracking one remembers every step, over 2 GB for an 8 MiB tag.
 _REL_TAG_RE = re.compile(
-    r"""<(?:[\w.-]+:)?Relationship(?=[\s/>])((?:"[^"<]*"|'[^'<]*'|[^"'<>])*)>"""
+    r"""<(?:[\w.-]++:)?Relationship(?=[\s/>])((?:"[^"<]*+"|'[^'<]*+'|[^"'<>]++)*+)>"""
 )
-_REL_ATTR_RE = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+# An attribute name starts where a run of name characters starts. Without the
+# look-behind every position in a long run is tried, which is quadratic.
+_REL_ATTR_RE = re.compile(r"""(?<![\w:.-])([\w:.-]++)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
+# External targets that reach the network. "mhtml:" wraps a web address.
+_REMOTE_PREFIXES = ("http://", "https://", "\\\\", "file:", "mhtml:")
+_MAX_TARGET_LEN = 2048
 _MAX_RELS_URLS = 32
 
 # Cap macro count + per-macro source size in the returned info.
@@ -302,21 +308,35 @@ def _safe_decode(raw: Any) -> str:
     return str(raw or "")
 
 
+def _decode_xml(raw: bytes) -> str:
+    """UTF-16 with or without a byte-order mark, else UTF-8."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        encoding = "utf-16"
+    elif raw[:1] == b"\0":
+        encoding = "utf-16-be"
+    elif raw[1:2] == b"\0":
+        encoding = "utf-16-le"
+    else:
+        encoding = "utf-8"
+    return raw.decode(encoding, errors="replace")
+
+
 def _external_urls(raw: bytes) -> list[str]:
     """The network targets (web or file share) of external relationships in
     one ``.rels`` part."""
-    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
-    text = raw.decode("utf-16" if wide else "utf-8", errors="replace")
     urls: list[str] = []
-    for tag in _REL_TAG_RE.finditer(text):
-        attrs = {
-            name: html.unescape(double or single)
-            for name, double, single in _REL_ATTR_RE.findall(tag.group(1))
-        }
-        target = attrs.get("Target", "").strip()
-        if attrs.get("TargetMode", "").lower() == "external" and target.lower().startswith(
-            ("http://", "https://", "\\\\", "file://")
-        ):
+    for tag in _REL_TAG_RE.finditer(_decode_xml(raw)):
+        target = mode = ""
+        for attr in _REL_ATTR_RE.finditer(tag.group(1)):
+            name = attr.group(1)
+            if name not in ("Target", "TargetMode"):
+                continue
+            value = html.unescape(attr.group(2) or attr.group(3) or "")
+            if name == "Target":
+                target = value.strip()
+            else:
+                mode = value.lower()
+        if mode == "external" and target[:8].lower().startswith(_REMOTE_PREFIXES):
             urls.append(target)
     return urls
 
@@ -348,13 +368,20 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
                     with zf.open(zinfo) as fh:
                         raw = fh.read(limit + 1)
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"office.rels: a part was unreadable ({e.__class__.__name__})")
+                    note = f"office.rels: a part was unreadable ({e.__class__.__name__})"
+                    if note not in errors:
+                        errors.append(note)
                     continue
                 if len(raw) > limit:
                     errors.append("office.rels: oversized part; only its start was scanned")
                     raw = raw[:limit]
                 total += len(raw)
                 for url in _external_urls(raw):
+                    if len(url) > _MAX_TARGET_LEN:
+                        url = url[:_MAX_TARGET_LEN]
+                        note = "office.rels: a long external target was cut"
+                        if note not in errors:
+                            errors.append(note)
                     if url in urls:
                         continue
                     if len(urls) >= _MAX_RELS_URLS:
