@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from verdict_api.enrichment._os_artifacts import (
@@ -218,6 +219,37 @@ def _is_noise_ipv6(ip: str) -> bool:
     return any(low.startswith(p) for p in _PRIVATE_IPV6_PREFIXES)
 
 
+# A regex call holds the interpreter lock until it returns, which stalls every
+# other request, so the text is scanned in pieces.
+_CHUNK = 256 * 1024
+_OVERLAP = 4096
+_MAX_VALUE_LEN = 2048
+
+
+def _chunks(text: str, size: int = _CHUNK) -> Iterator[str]:
+    """``text`` in pieces of at most ``size``, cut after a space or line break.
+
+    A run with neither is cut anywhere, and the next piece repeats the end of
+    this one so that an indicator across the edge is still seen.
+    """
+    start = 0
+    while len(text) - start > size:
+        edge = max(text.rfind(" ", start, start + size), text.rfind("\n", start, start + size))
+        if edge >= start:
+            yield text[start : edge + 1]
+            start = edge + 1
+        else:
+            yield text[start : start + size]
+            start += size - min(_OVERLAP, size // 2)
+    yield text[start:]
+
+
+def _find(pattern: re.Pattern[str], blob: str) -> Iterator[str]:
+    for piece in _chunks(blob):
+        for m in pattern.finditer(piece):
+            yield m.group(0)
+
+
 def _domain_candidates(blob: str) -> set[str]:
     """Lower-cased domain-shaped matches, found one token at a time.
 
@@ -247,13 +279,13 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
     def capped(name: str, values: set[str], cap: int) -> list[str]:
         if len(values) > cap and warnings is not None:
             warnings.append(f"ioc_extract: {name} cut to {cap} of {len(values)}")
-        return sorted(values)[:cap]
+        return sorted({v[:_MAX_VALUE_LEN] for v in values})[:cap]
 
     try:
         ipv4 = capped(
             "ipv4",
             {
-                m for m in _RE_IPV4.findall(blob)
+                m for m in _find(_RE_IPV4, blob)
                 if not _is_private_ipv4(m)
                 and not _is_network_or_broadcast_ipv4(m)
             },
@@ -266,7 +298,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
     try:
         ipv6 = capped(
             "ipv6",
-            {m for m in _RE_IPV6.findall(blob) if ":" in m and not _is_noise_ipv6(m)},
+            {m for m in _find(_RE_IPV6, blob) if ":" in m and not _is_noise_ipv6(m)},
             _CAP_IPV6,
         )
     except Exception as e:  # noqa: BLE001
@@ -277,7 +309,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         urls = capped(
             "urls",
             {
-                u for u in _RE_URL.findall(blob)
+                u for u in _find(_RE_URL, blob)
                 if not u.lower().startswith(_NAMESPACE_PREFIXES)
             },
             _CAP_URL,
@@ -287,7 +319,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         urls = []
 
     try:
-        hashes = capped("hashes", {h.lower() for h in _RE_HASH.findall(blob)}, _CAP_HASH)
+        hashes = capped("hashes", {h.lower() for h in _find(_RE_HASH, blob)}, _CAP_HASH)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.hash: %s", e.__class__.__name__)
         hashes = []
@@ -299,7 +331,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         # known-loader shapes that collide with real ccTLDs (`.so` Somalia,
         # `.ko`, etc.). See enrichment._os_artifacts for the full rationale —
         # this only ever REMOVES a false-positive "domain", never a real one.
-        lib_bases = shared_library_bases(blob)
+        lib_bases = {b for piece in _chunks(blob) for b in shared_library_bases(piece)}
         cleaned: set[str] = set()
         for d in raw_domains:
             if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE or d in _NAMESPACE_HOSTS:
@@ -351,7 +383,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         domains = []
 
     try:
-        emails = capped("emails", {e.lower() for e in _RE_EMAIL.findall(blob)}, _CAP_EMAIL)
+        emails = capped("emails", {e.lower() for e in _find(_RE_EMAIL, blob)}, _CAP_EMAIL)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.email: %s", e.__class__.__name__)
         emails = []

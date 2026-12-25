@@ -8,6 +8,7 @@ import time
 from fastapi.testclient import TestClient
 
 from verdict_api.analyzers import strings as strings_mod
+from verdict_api.enrichment import ioc_extract
 from verdict_api.enrichment.ioc_extract import extract_from_analysis
 from verdict_api.main import app
 
@@ -108,3 +109,25 @@ def test_domain_at_either_end_of_a_very_long_token_is_found() -> None:
     assert extract_from_analysis(text=token).domains == ["first.example.com", "last.example.net"]
     glued = "a." * 1000 + "tail.example.org"
     assert "example.org" in extract_from_analysis(text=glued).domains
+
+
+def test_a_huge_url_or_address_is_listed_truncated() -> None:
+    bundle = extract_from_analysis(
+        text="http://zz.example.com/" + "a" * 100_000 + " b@" + "cd." * 2000 + "com"
+    )
+    assert [len(u) for u in bundle.urls] == [2048]
+    assert all(len(e) <= 2048 for e in bundle.emails)
+
+
+def test_chunks_cover_the_text_and_break_between_words() -> None:
+    text = ("word " * 100 + "http://split.example.com/path ") * 50
+    pieces = list(ioc_extract._chunks(text, size=97))
+    assert "".join(pieces) == text
+    assert all(len(p) <= 97 for p in pieces)
+    assert sum(p.count("http://split.example.com/path") for p in pieces) == 50
+
+
+def test_indicator_in_an_unbroken_run_across_a_chunk_edge_is_found() -> None:
+    size = ioc_extract._CHUNK
+    text = "x" * (size - 10) + "/http://edge.example.com/y "
+    assert "http://edge.example.com/y" in extract_from_analysis(text=text).urls
