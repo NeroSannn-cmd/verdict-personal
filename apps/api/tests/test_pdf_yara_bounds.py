@@ -50,3 +50,46 @@ def test_the_downloader_rule_still_fires() -> None:
     hits, errors = yara_scan.scan(b"(new-object net.webclient).downloadstring('x')")
     assert [h.rule for h in hits] == ["PowerShell_DownloadString"]
     assert errors == []
+
+
+def _page_tree(kids: list[int], pages: int = 0, padding: int = 0) -> bytes:
+    """A PDF whose page tree lists ``kids``; objects 3 to ``pages`` + 2 exist."""
+    objects = {
+        1: b"<</Type/Catalog/Pages 2 0 R>>",
+        2: b"<</Type/Pages/Kids[%s]>>" % b" ".join(b"%d 0 R" % k for k in kids),
+        **{n: b"<</Type/Page/Parent 2 0 R>>" for n in range(3, pages + 3)},
+    }
+    out = bytearray(b"%PDF-1.7\n%" + b"A" * padding + b"\n")
+    offsets = {}
+    for number, body in objects.items():
+        offsets[number] = len(out)
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    start, size = len(out), max(objects) + 1
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    out += b"".join(b"%010d 00000 n \n" % offsets[n] for n in range(1, size))
+    out += b"trailer\n<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (size, start)
+    return bytes(out)
+
+
+def test_missing_pages_do_not_search_the_file_without_end(monkeypatch) -> None:
+    # Each reference to an object that is not there makes pypdf search the file.
+    monkeypatch.setattr(pdf, "_MAX_WALK_SECONDS", 1.0, raising=False)
+    data = _page_tree(list(range(100, 3100)), padding=4 * MiB)
+    started = time.monotonic()
+    info, errors = pdf.analyze(data)
+    assert time.monotonic() - started < 3
+    assert info.page_count is None  # unknown, not "no pages"
+    assert errors == ["pdf.page_count: time limit reached"]
+
+
+@pytest.mark.parametrize("pages", [1, 1000])
+def test_an_ordinary_page_tree_is_counted(pages: int) -> None:
+    info, errors = pdf.analyze(_page_tree(list(range(3, pages + 3)), pages))
+    assert info.page_count == pages
+    assert errors == []
+
+
+def test_a_few_missing_pages_are_not_an_error() -> None:
+    info, errors = pdf.analyze(_page_tree([3, 100, 101], pages=1))
+    assert info.page_count == 1
+    assert errors == []

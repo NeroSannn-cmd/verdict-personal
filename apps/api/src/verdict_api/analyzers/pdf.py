@@ -35,6 +35,8 @@ Bounds:
 - Max size — defence-in-depth on the route cap.
 - Page-count cap on the structured walk — pypdf is O(n_pages * n_objects);
   a 50k-page PDF could DoS the worker. We stop counting at the cap and flag.
+- Time limit on the walk (``_MAX_WALK_SECONDS``), for trees that are slow to
+  read however few pages they hold.
 """
 
 from __future__ import annotations
@@ -42,6 +44,8 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
+from typing import Any
 
 from verdict_api.schemas.analysis import PdfInfo
 
@@ -52,6 +56,10 @@ logging.getLogger("pypdf").setLevel(logging.CRITICAL)
 
 _MAX_PDF_BYTES = 32 * 1024 * 1024
 _MAX_PAGES_TO_WALK = 1000  # most real PDFs are <100 pages; cap for DoS resistance
+
+# pypdf searches the whole file for each object it is told of but cannot find, so
+# a page tree of missing objects costs references times file size.
+_MAX_WALK_SECONDS = 5.0
 
 # Suspicious keywords — PDF dictionary entry names. These are the canonical
 # markers a sandbox would alert on at the file-format level. /OpenAction with
@@ -82,6 +90,23 @@ _SUSPICIOUS_BYTES = [(k, k.encode("ascii")) for k in _SUSPICIOUS_KEYWORDS]
 # catches the common case where the filename is a literal string.
 # Possessive: giving characters back cannot produce a match, and costs 10x.
 _EMBEDDED_FN_RE = re.compile(rb"/F\s*+\(([^)]{1,255}+)\)")
+
+
+class _OutOfTime(BaseException):
+    """Not an ``Exception``: pypdf catches those and carries on."""
+
+
+def _bounded_reader(pypdf: Any, stream: io.BytesIO) -> Any:
+    """A lenient reader that stops resolving objects after ``_MAX_WALK_SECONDS``."""
+    deadline = time.monotonic() + _MAX_WALK_SECONDS
+
+    class Reader(pypdf.PdfReader):
+        def get_object(self, indirect_reference: Any) -> Any:
+            if time.monotonic() > deadline:
+                raise _OutOfTime
+            return super().get_object(indirect_reference)
+
+    return Reader(stream, strict=False)
 
 
 def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
@@ -144,22 +169,23 @@ def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
         # strict=False — accept malformed-but-readable PDFs (the common case
         # for malware samples that intentionally violate the spec to evade
         # naive parsers).
-        reader = pypdf.PdfReader(io.BytesIO(data), strict=False)
+        reader = _bounded_reader(pypdf, io.BytesIO(data))
+    except _OutOfTime:
+        errors.append("pdf.pypdf_open: time limit reached")
+        return info, errors
     except Exception as e:  # noqa: BLE001
         errors.append(f"pdf.pypdf_open: {e.__class__.__name__}")
         return info, errors
 
+    # Page count — pypdf computes this lazily, cap to bound CPU.
     try:
-        # Page count — pypdf computes this lazily, cap to bound CPU.
-        try:
-            n_pages = len(reader.pages)
-            info.page_count = min(n_pages, _MAX_PAGES_TO_WALK)
-            if n_pages > _MAX_PAGES_TO_WALK:
-                errors.append(f"pdf.page_count_capped: actual={n_pages}")
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"pdf.page_count: {e.__class__.__name__}")
-    finally:
-        # pypdf doesn't have an explicit close; the BytesIO will get GC'd.
-        pass
+        n_pages = len(reader.pages)
+        info.page_count = min(n_pages, _MAX_PAGES_TO_WALK)
+        if n_pages > _MAX_PAGES_TO_WALK:
+            errors.append(f"pdf.page_count_capped: actual={n_pages}")
+    except _OutOfTime:
+        errors.append("pdf.page_count: time limit reached")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"pdf.page_count: {e.__class__.__name__}")
 
     return info, errors
