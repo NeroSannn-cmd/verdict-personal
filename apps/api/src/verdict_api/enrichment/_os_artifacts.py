@@ -47,6 +47,10 @@ import re
 # suffix as a definite library. ``[\w+-]`` deliberately excludes ``.`` so the
 # captured base starts at the library name, not an earlier dotted token.
 _RE_VERSIONED_SO = re.compile(r"\b([\w+-]{1,64}\.so)\.\d", re.IGNORECASE)
+# For a whole file: find the suffix first, then the name in front of it. Trying
+# _RE_VERSIONED_SO at every position costs 64 steps each.
+_RE_SO_SUFFIX = re.compile(r"\.so\.\d", re.IGNORECASE)
+_RE_SO_NAME = re.compile(r"\b[\w+-]{1,64}\.so\Z", re.IGNORECASE)
 
 
 def is_shared_library(name: str) -> bool:
@@ -75,9 +79,15 @@ def shared_library_bases(blob: str) -> set[str]:
     name lacks a ``lib`` prefix (``ld-linux-x86-64.so.2``). Returned lowercase
     for direct set-membership against lowercased domain candidates.
     """
-    if not blob:
-        return set()
-    return {m.group(1).lower() for m in _RE_VERSIONED_SO.finditer(blob)}
+    found: set[str] = set()
+    used = 0  # as finditer would, do not start inside the previous match
+    for suffix in _RE_SO_SUFFIX.finditer(blob):
+        end = suffix.start() + 3
+        name = _RE_SO_NAME.search(blob, max(used, end - 67), end)
+        if name:
+            found.add(name.group(0).lower())
+            used = suffix.end()
+    return found
 
 
 # --------------------------------------------------------------------------- #

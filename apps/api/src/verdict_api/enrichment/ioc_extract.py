@@ -52,6 +52,26 @@ _RE_DOMAIN = re.compile(
     r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,32}[a-z]{2,63}\b",
     re.IGNORECASE,
 )
+# The scan over a token. It finds what _RE_DOMAIN finds, in group 1, but also
+# consumes stretches where no domain can start, instead of trying each position:
+# a label run is otherwise re-read from every hyphen and dot in it.
+_LABEL = r"[a-z0-9][a-z0-9-]{0,62}+(?<!-)\."
+# A label that cannot be the last part of a domain.
+_INNER_LABEL = rf"(?![a-z]{{2,63}}+\b){_LABEL}"
+_RE_DOMAIN_SCAN = re.compile(
+    rf"\b(?:((?:{_LABEL}){{1,32}}[a-z]{{2,63}}+\b)"
+    # no domain starts in 16 labels if neither they nor the next 32 can end one
+    rf"|(?:{_INNER_LABEL}){{16}}+(?=(?:{_INNER_LABEL}){{32}})"
+    # a chain that stops within 31 labels and held no end
+    rf"|(?:{_LABEL}){{1,31}}+(?!{_LABEL})"
+    r"|[a-z0-9][a-z0-9-]{0,62}+(?![a-z0-9-]))",
+    re.IGNORECASE,
+)
+# Every domain holds a dot followed by two letters.
+_RE_TLD_SHAPE = re.compile(r"\.[a-z]{2}", re.IGNORECASE)
+_DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+# A token longer than this is only read at its ends.
+_LONG_TOKEN, _TOKEN_END, _MAX_DOMAIN = 512, 256, 253
 _RE_DOTTED_TOKEN = re.compile(r"[\w.\-]+")
 # Email — strict enough to avoid matching `co@host` in a log line. Local part
 # must have at least one char, TLD at least 2 chars.
@@ -220,34 +240,68 @@ def _is_noise_ipv6(ip: str) -> bool:
 
 
 # A regex call holds the interpreter lock until it returns, which stalls every
-# other request, so the text is scanned in pieces.
+# other request, so the text is scanned in windows.
 _CHUNK = 256 * 1024
-_OVERLAP = 4096
+# How far past its window a match may run before it is read again without a limit.
+_MARGIN = 4096
 _MAX_VALUE_LEN = 2048
 
 
-def _chunks(text: str, size: int = _CHUNK) -> Iterator[str]:
-    """``text`` in pieces of at most ``size``, cut after a space or line break.
+def _matches(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
+    """``pattern.finditer(text)``, one window at a time.
 
-    A run with neither is cut anywhere, and the next piece repeats the end of
-    this one so that an indicator across the edge is still seen.
+    The text is never sliced, so a window edge cannot turn part of an indicator
+    into a match of its own.
     """
-    start = 0
-    while len(text) - start > size:
-        edge = max(text.rfind(" ", start, start + size), text.rfind("\n", start, start + size))
-        if edge >= start:
-            yield text[start : edge + 1]
-            start = edge + 1
-        else:
-            yield text[start : start + size]
-            start += size - min(_OVERLAP, size // 2)
-    yield text[start:]
+    pos = 0
+    while pos < len(text):
+        end = min(pos + _CHUNK, len(text))
+        stop = min(end + _MARGIN, len(text))
+        resume = end
+        for m in pattern.finditer(text, pos, stop):
+            if m.start() >= end:
+                break
+            if m.end() == stop < len(text):
+                whole = pattern.match(text, m.start())
+                if whole is None:
+                    continue
+                resume = max(end, whole.end())
+                yield whole
+                break
+            resume = max(end, m.end())
+            yield m
+        pos = resume
 
 
 def _find(pattern: re.Pattern[str], blob: str) -> Iterator[str]:
-    for piece in _chunks(blob):
-        for m in pattern.finditer(piece):
-            yield m.group(0)
+    return (m.group(0) for m in _matches(pattern, blob))
+
+
+def _scan(token: str, pos: int = 0, endpos: int | None = None) -> Iterator[re.Match[str]]:
+    for m in _RE_DOMAIN_SCAN.finditer(token, pos, len(token) if endpos is None else endpos):
+        if m.group(1):
+            yield m
+
+
+def _end_domains(token: str) -> Iterator[str]:
+    """Domains in the first and last 256 characters of a long token. A name that
+    crosses the inner edge is read whole, never cut."""
+    head = list(_scan(token, 0, _TOKEN_END))
+    if head:
+        last = head[-1]
+        # Domain characters run on from the last match past the edge.
+        if _DOMAIN_CHARS.issuperset(token[last.end() : _TOKEN_END + 1]):
+            head[-1] = _RE_DOMAIN.match(token, last.start()) or last
+    edge = len(token) - _TOKEN_END
+    tail = list(_scan(token, edge))
+    if tail and _DOMAIN_CHARS.issuperset(token[edge - 1 : tail[0].start()]):
+        across = next(
+            (m for m in _scan(token, max(0, edge - _MAX_DOMAIN)) if m.end() > edge), None
+        )
+        if across and across.start() < edge:
+            tail[0] = across
+    for m in head + tail:
+        yield m.group(0)
 
 
 def _domain_candidates(blob: str) -> set[str]:
@@ -260,11 +314,12 @@ def _domain_candidates(blob: str) -> set[str]:
     found: set[str] = set()
     for m in _RE_DOTTED_TOKEN.finditer(blob):
         token = m.group(0)
-        if "." not in token:
+        if not _RE_TLD_SHAPE.search(token):
             continue
-        ends = (token,) if len(token) <= 512 else (token[:256], token[-256:])
-        for part in ends:
-            found.update(d.lower() for d in _RE_DOMAIN.findall(part))
+        if len(token) <= _LONG_TOKEN:
+            found.update(d.group(1).lower() for d in _scan(token))
+        else:
+            found.update(d.lower() for d in _end_domains(token))
     return found
 
 
@@ -331,7 +386,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         # known-loader shapes that collide with real ccTLDs (`.so` Somalia,
         # `.ko`, etc.). See enrichment._os_artifacts for the full rationale —
         # this only ever REMOVES a false-positive "domain", never a real one.
-        lib_bases = {b for piece in _chunks(blob) for b in shared_library_bases(piece)}
+        lib_bases = shared_library_bases(blob)
         cleaned: set[str] = set()
         for d in raw_domains:
             if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE or d in _NAMESPACE_HOSTS:

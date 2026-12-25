@@ -44,7 +44,9 @@ _ASCII_RUN = re.compile(rb"[\x20-\x7e\t]{4,}")
 # pattern finds runs of (printable-ASCII, NUL) pairs. Doesn't catch non-ASCII
 # unicode strings — that's fine for the malware-analysis surface, the
 # interesting strings are URLs / paths / commands which are all ASCII-subset.
-_UTF16LE_RUN = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
+# The repeat is possessive: a backtracking one remembers every pair, about
+# 1 GB for 16 MiB of wide text.
+_UTF16LE_RUN = re.compile(rb"(?:[\x20-\x7e]\x00){4,}+")
 
 # Hard caps. Tuned for "real-world PE / Office sample" + headroom.
 _DEFAULT_MAX_STRINGS = 2048
@@ -107,8 +109,7 @@ def extract(
                     cut = True
                     break
                 # Strip the trailing NULs from every other byte, decode latin-1.
-                value = bytes(value_bytes[i] for i in range(0, len(value_bytes), 2))
-                value = value[:max_value].decode("latin-1")
+                value = value_bytes[: 2 * max_value : 2].decode("latin-1")
                 hits.append(
                     StringHit(value=value, offset=m.start(), encoding="utf-16le")
                 )

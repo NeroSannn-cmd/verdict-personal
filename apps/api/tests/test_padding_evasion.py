@@ -123,14 +123,6 @@ def test_a_huge_url_or_address_is_listed_truncated() -> None:
     assert all(len(e) <= 2048 for e in bundle.emails)
 
 
-def test_chunks_cover_the_text_and_break_between_words() -> None:
-    text = ("word " * 100 + "http://split.example.com/path ") * 50
-    pieces = list(ioc_extract._chunks(text, size=97))
-    assert "".join(pieces) == text
-    assert all(len(p) <= 97 for p in pieces)
-    assert sum(p.count("http://split.example.com/path") for p in pieces) == 50
-
-
 def test_indicator_in_an_unbroken_run_across_a_chunk_edge_is_found() -> None:
     size = ioc_extract._CHUNK
     text = "x" * (size - 10) + "/http://edge.example.com/y "
