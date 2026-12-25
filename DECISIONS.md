@@ -24,6 +24,9 @@
 | 2026-12-25 | A 422 names the field and error type, not the submitted value | FastAPI's default body | The default echoes file content back |
 | 2026-12-25 | Rules link to `/report/{analysis_id}` | Keep the sha256 link, or none | The sha256 route no longer exists |
 | 2026-12-25 | Remove the sync script's Discord alert | Keep it as an option | It read `apps/api/.env`, and nothing here schedules it |
+| 2026-12-26 | Cap what olevba and olefile read and produce by wrapping their functions, per thread (`analyzers/_olevba_limits.py`) | Run the macro scan in a subprocess with memory and time limits | Keeps one process. Cost: tied to private library functions; a subprocess is the stronger bound if this proves leaky |
+| 2026-12-26 | Put the slow downloader YARA rule, unchanged, in its own file and compile each file apart | Bound the pattern's `.*` | The pattern is detection logic, which the model must not write. Cost: a timeout still loses that rule's hits |
+| 2026-12-26 | Scan text in windows by position, never by slicing | Slices with an overlap | A slice edge can turn part of an indicator into a different indicator |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
