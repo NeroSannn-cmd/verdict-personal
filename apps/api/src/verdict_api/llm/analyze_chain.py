@@ -517,8 +517,18 @@ def _cti_coverage_line(result: AnalysisResult) -> str:
     return f"cti_coverage={hits}_of_{total}_iocs_matched_threat_intel_feed"
 
 
+def _import_names(imports: list[str] | None) -> set[str]:
+    """Lower-cased function names from the analyzer's ``dll!name`` entries."""
+    return {i.rsplit("!", 1)[-1].lower() for i in imports or []}
+
+
+def _own_digests(result: AnalysisResult) -> set[str]:
+    """The file's own sha256, md5 and sha1, lower-cased."""
+    return {d.lower() for d in (result.sha256, result.file_md5, result.file_sha1) if d}
+
+
 def _file_hash_known_bad(result: AnalysisResult) -> bool:
-    """True if the file's OWN sha256 is flagged known-bad by a CURATED source.
+    """True if one of the file's OWN digests is flagged known-bad by a CURATED source.
 
     Contract (P0 #1, 2026-06-26 — SteamSetup.exe FP fix):
       "Known bad" is GROUND TRUTH about THIS EXACT FILE and so must come only
@@ -534,21 +544,17 @@ def _file_hash_known_bad(result: AnalysisResult) -> bool:
       on Valve's legitimate installer hash forced a 95% "Likely Malicious").
       Community reputation is advisory corroboration only; it reaches the model
       via the reputation block, never via this deterministic known-bad gate.
-
-    We key on ``result.sha256`` (always present) rather than md5/sha1 (not on
-    the envelope); sha256 is the dominant feed key so this covers the common
-    case, and any md5/sha1 hit still reaches the model via the cti_hits block.
     """
-    s = result.sha256.lower()
+    own = _own_digests(result)
     for h in result.cti_hits or []:
-        if h.ioc_type in ("md5", "sha1", "sha256") and h.value.lower() == s:
+        if h.ioc_type in ("md5", "sha1", "sha256") and h.value.lower() in own:
             return True
     for r in result.ioc_reputation or []:
         if (
             r.ioc_type == "hash"
             and r.malicious
             and r.source_trust == "curated"
-            and r.value.lower() == s
+            and r.value.lower() in own
         ):
             return True
     return False
@@ -569,7 +575,7 @@ def _static_red_flag(result: AnalysisResult) -> str | None:
         return f"YARA: {result.yara_hits[0].rule}"
     pe = result.pe
     if pe is not None:
-        susp = {i.lower() for i in (pe.suspicious_imports or [])}
+        susp = _import_names(pe.suspicious_imports)
         # Classic injection pair: an allocator + a remote-thread/exec primitive.
         alloc = {"virtualalloc", "virtualallocex", "ntallocatevirtualmemory"}
         exec_prim = {
@@ -611,7 +617,7 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
         return f"YARA: {result.yara_hits[0].rule}"
     pe = result.pe
     if pe is not None:
-        susp = {i.lower() for i in (pe.suspicious_imports or [])}
+        susp = _import_names(pe.suspicious_imports)
         alloc = {"virtualalloc", "virtualallocex", "ntallocatevirtualmemory"}
         exec_prim = {
             "createremotethread", "createremotethreadex",
@@ -646,6 +652,33 @@ def _community_malicious_sources(result: AnalysisResult) -> list[str]:
         if r.malicious and r.source_trust != "curated":
             sources.add(r.source)
     return sorted(sources)
+
+
+def _clamp_for_community_only(
+    result: AnalysisResult,
+    label: VerdictLabel,
+    confidence: float,
+    summary: str,
+) -> tuple[VerdictLabel, float, str]:
+    """Cap ``likely_malicious`` at ``suspicious`` when one community source is
+    all there is: no curated hit, no static red flag, no LOLBAS reference.
+
+    The prompt says the same, but a verdict must not depend on the model obeying
+    it (and attacker-controlled file text reaches the model). Two or more
+    independent community sources are left to the consensus rule.
+    """
+    if label != "likely_malicious" or len(_community_malicious_sources(result)) != 1:
+        return label, confidence, summary
+    curated = result.cti_hits or any(
+        r.malicious and r.source_trust == "curated" for r in result.ioc_reputation or []
+    )
+    if curated or _static_red_flag(result) is not None or result.lolbas_hits:
+        return label, confidence, summary
+    note = (
+        " [community-only cap: a single community reputation source with no "
+        "curated hit or static red flag cannot convict]"
+    )
+    return "suspicious", min(confidence, 0.5), (summary + note)[:4000]
 
 
 def _publisher_exonerated(result: AnalysisResult) -> bool:
@@ -722,11 +755,8 @@ def _decisive_signals(result: AnalysisResult, label: str) -> list[str]:
         )
 
     # Curated CTI hits on EXTRACTED indicators (not the file's own hash).
-    s = result.sha256.lower()
-    cti_other = [
-        h for h in (result.cti_hits or [])
-        if h.value.lower() != s
-    ]
+    own = _own_digests(result)
+    cti_other = [h for h in (result.cti_hits or []) if h.value.lower() not in own]
     if cti_other:
         fam = cti_other[0].malware_family
         signals.append(
@@ -1625,6 +1655,7 @@ async def run_analyze_chain(
     )
     exoneration_clamped = clamped_label != label
     label, confidence, summary = clamped_label, clamped_conf, clamped_summary
+    label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
 
     # Gate-0 (tier): Community is a triage-only funnel. Free users get the
     # Haiku classification and nothing more — no enrichment, no Sonnet

@@ -460,11 +460,9 @@ async def analyze(
     # are merged into the bundle passed to the intel lookups ONLY; the displayed
     # ``iocs`` stay unchanged so the report's IOC table keeps listing only
     # *extracted* indicators, not the file's own digest.
-    file_hashes = {
-        sha.lower(),
-        hashlib.md5(data).hexdigest(),  # noqa: S324 — identity digest, not a security control
-        hashlib.sha1(data).hexdigest(),  # noqa: S324 — identity digest, not a security control
-    }
+    file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 — identity digest only
+    file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 — identity digest only
+    file_hashes = {sha.lower(), file_md5, file_sha1}
     intel_iocs = iocs.model_copy(
         update={"hashes": list({*(h.lower() for h in iocs.hashes), *file_hashes})}
     )
@@ -562,6 +560,8 @@ async def analyze(
     result = AnalysisResult(
         sha256=sha,
         size_bytes=size,
+        file_md5=file_md5,
+        file_sha1=file_sha1,
         filename=safe_name,
         content_type=safe_ctype,
         received_at=received_at,

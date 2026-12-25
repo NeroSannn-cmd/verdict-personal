@@ -39,3 +39,20 @@ def test_non_hash_typed_cti_hit_ignored():
     ignored — only md5/sha1/sha256-typed hits are considered."""
     hits = [CtiHit(ioc_type="domain", value=_SHA, confidence="high")]
     assert _file_hash_flagged_malicious(_SHA, hits) is False
+
+
+def test_route_records_the_files_other_digests(monkeypatch):
+    """A feed keyed on md5 or sha1 is only recognised if the envelope carries them."""
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    from verdict_api.config import settings
+    from verdict_api.main import app
+
+    monkeypatch.setattr(settings, "alerts_ingest_token", None)
+    monkeypatch.setattr(settings, "anthropic_api_key", None)
+    data = b"plain harmless text for digest test"
+    body = TestClient(app).post("/v1/analyze", files={"file": ("a.txt", data)}).json()
+    assert body["file_md5"] == hashlib.md5(data).hexdigest()
+    assert body["file_sha1"] == hashlib.sha1(data).hexdigest()

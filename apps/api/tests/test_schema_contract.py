@@ -214,6 +214,8 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     # breaks `useEffect(() => sessionStorage.getItem(…))`.
     "sha256": "str",
     "size_bytes": "int",
+    "file_md5": "str | None",
+    "file_sha1": "str | None",
     "filename": "str | None",
     "content_type": "str | None",
     "received_at": "datetime",

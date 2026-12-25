@@ -424,6 +424,9 @@ class AnalysisResult(BaseModel):
     # Identity
     sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
     size_bytes: int = Field(..., ge=0)
+    # The file's other digests, so a feed hit keyed on either is recognised.
+    file_md5: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    file_sha1: str | None = Field(None, pattern=r"^[a-f0-9]{40}$")
     filename: str | None = Field(None, max_length=255)
     content_type: str | None = Field(None, max_length=255)
     received_at: datetime
