@@ -213,6 +213,8 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     # surfaces filename + size in the header. Changing any of these names
     # breaks `useEffect(() => sessionStorage.getItem(…))`.
     "sha256": "str",
+    # Names this one analysis; the report and detection routes are keyed on it.
+    "analysis_id": "str | None",
     "size_bytes": "int",
     "file_md5": "str | None",
     "file_sha1": "str | None",

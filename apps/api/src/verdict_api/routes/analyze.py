@@ -2,9 +2,9 @@
 
 ``POST /v1/analyze``: upload, size cap, detect, per-type extractors, strings,
 IOCs, YARA, optional reputation lookups, deterministic checks, optional model
-verdict. The report is kept in memory and returned.
+verdict. The report is stored under a new ``analysis_id`` and returned.
 
-``GET /v1/analyze/{sha256}``: fetch a report made since the API started.
+``GET /v1/reports/{analysis_id}``: fetch a stored report.
 
 Per-extractor failures land in ``AnalysisResult.errors[]`` and the route still
 returns 200, so one bad sample cannot break the analyse path. The client's
@@ -19,7 +19,8 @@ import time
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from verdict_api.analyzers import detect as detect_mod
 from verdict_api.analyzers import office as office_mod
@@ -42,6 +43,7 @@ from verdict_api.enrichment.reputation import (
 )
 from verdict_api.llm.analyze_chain import run_analyze_chain
 from verdict_api.ratelimit import enforce_analyze_rate_limit
+from verdict_api.routes._ids import AnalysisId, load_report
 from verdict_api.schemas.analysis import (
     AnalysisResult,
     FileType,
@@ -429,15 +431,17 @@ async def analyze(
         }
     )
 
-    reports.put(result)
-    return result
+    # 6. Store it under its own id. A full disk or a locked file must not
+    # throw away a finished analysis, so a failure is reported in ``errors``.
+    try:
+        return await run_in_threadpool(reports.add, result)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("analyze: store raised: %s", e.__class__.__name__)
+        return result.model_copy(
+            update={"errors": [*result.errors, f"store: {e.__class__.__name__}"]}
+        )
 
 
-@router.get("/analyze/{sha256}", response_model=AnalysisResult)
-async def get_report(
-    sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
-) -> AnalysisResult:
-    result = reports.get(sha256)
-    if result is None:
-        raise HTTPException(status_code=404, detail="no report for this hash")
-    return result
+@router.get("/reports/{analysis_id}", response_model=AnalysisResult)
+async def get_report(analysis_id: AnalysisId) -> AnalysisResult:
+    return await load_report(analysis_id)

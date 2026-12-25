@@ -1,10 +1,16 @@
+from pathlib import Path
+
 from dotenv import load_dotenv
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Load .env into os.environ *with override* before Settings is constructed.
 # Without override, a pre-existing empty process env var (common on Windows where
 # global env is pre-populated) shadows the .env value.
 load_dotenv(override=True)
+
+# apps/api/data/, which git ignores.
+_DEFAULT_REPORT_DB = str(Path(__file__).resolve().parents[2] / "data" / "reports.sqlite3")
 
 
 class Settings(BaseSettings):
@@ -15,6 +21,10 @@ class Settings(BaseSettings):
     # Browser origins allowed to call the API, and the Host names it answers to.
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "::1"]
+
+    # SQLite file holding finished reports. A relative path is taken from the
+    # directory the API is started in.
+    report_db_path: str = _DEFAULT_REPORT_DB
 
     # Model verdict and report. Without a key the analysis is static only.
     anthropic_api_key: str | None = None
@@ -34,6 +44,15 @@ class Settings(BaseSettings):
 
     # Optional NVD key for CVE grounding; keyless works but is throttled.
     nvd_api_key: str | None = None
+
+    @field_validator("report_db_path")
+    @classmethod
+    def _usable_db_path(cls, value: str) -> str:
+        if not value.strip():
+            return _DEFAULT_REPORT_DB
+        if value.strip() == ":memory:":
+            raise ValueError("report_db_path must be a file, not ':memory:'")
+        return value
 
 
 settings = Settings()

@@ -4,7 +4,7 @@ Shape lives here (separate from ``routes/analyze.py``) so the same model can be
 serialised by:
 
 - ``POST /v1/analyze`` — the live analyze path
-- ``GET  /v1/analyze/{sha256}`` — fetch from the in-memory report store
+- ``GET  /v1/reports/{analysis_id}`` — fetch from the SQLite report store
 
 Design choices worth surfacing:
 
@@ -412,6 +412,9 @@ class AnalysisResult(BaseModel):
 
     # Identity
     sha256: str = Field(..., min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    # Set by the report store: a random uuid4 naming this one analysis. None if
+    # the report could not be stored (see ``errors``).
+    analysis_id: str | None = None
     size_bytes: int = Field(..., ge=0)
     # The file's other digests, so a feed hit keyed on either is recognised.
     file_md5: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")

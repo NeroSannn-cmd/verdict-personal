@@ -1,28 +1,22 @@
-"""``GET /v1/detections/{sha256}``: detection-pack export for a finished report.
+"""``GET /v1/detections/{analysis_id}``: detection-pack export for one analysis.
 
 Returns YARA, Sigma, Splunk, Elastic and Sentinel rules pinned to the analysed
-sample (see :mod:`verdict_api.detections`). 404 if no report for the hash is
-held in memory.
+sample (see :mod:`verdict_api.detections`). The pack names the uploaded file,
+so it is keyed on the analysis, never on the file hash. 404 if no report is
+stored under the id.
 """
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter
 
 from verdict_api.detections import build_detection_pack
+from verdict_api.routes._ids import AnalysisId, load_report
 from verdict_api.schemas.detections import DetectionPack
-from verdict_api.store import reports
 
 router = APIRouter(prefix="/v1", tags=["detections"])
 
 
-@router.get("/detections/{sha256}", response_model=DetectionPack)
-async def get_detections(
-    sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
-) -> DetectionPack:
-    result = reports.get(sha256)
-    if result is None:
-        raise HTTPException(status_code=404, detail="no report for this hash")
-    return build_detection_pack(result)
+@router.get("/detections/{analysis_id}", response_model=DetectionPack)
+async def get_detections(analysis_id: AnalysisId) -> DetectionPack:
+    return build_detection_pack(await load_report(analysis_id))

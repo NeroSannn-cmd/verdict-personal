@@ -1,4 +1,4 @@
-"""Response envelope for ``GET /v1/detections/{sha256}`` — the IOC-pinned
+"""Response envelope for ``GET /v1/detections/{analysis_id}`` — the IOC-pinned
 detection-pack export (Fix #3 / report-page "Detection pack").
 
 Design philosophy — two honest rule kinds
@@ -164,7 +164,7 @@ class ObservedTechnique(BaseModel):
 
 
 class DetectionPack(BaseModel):
-    """Top-level response for ``GET /v1/detections/{sha256}``.
+    """Top-level response for ``GET /v1/detections/{analysis_id}``.
 
     ``available=False`` with an empty ``rules`` list is a legitimate 200
     response — it means "we have this analysis, but its verdict doesn't
