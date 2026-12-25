@@ -193,7 +193,10 @@ _BEHAVIOR_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("-ma lsass", "T1003.001", "LSASS Memory", "procdump -ma lsass"),
     # --- Create Account: Local Account (T1136.001) ---
     ("net user", "T1136.001", "Create Account: Local Account", "net user <name> <pass> /add"),
-    ("net localgroup administrators", "T1136.001", "Create Account: Local Account", "net localgroup administrators /add"),
+    (
+        "net localgroup administrators", "T1136.001", "Create Account: Local Account",
+        "net localgroup administrators /add",
+    ),
     # --- Create or Modify System Process: Windows Service (T1543.003) ---
     ("sc create", "T1543.003", "Windows Service", "sc create"),
     ("sc.exe create", "T1543.003", "Windows Service", "sc.exe create"),
@@ -284,15 +287,30 @@ _BEHAVIOR_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     # — Impair-Defenses was restructured so firewall-disable is T1686.x and
     # event-log clearing is T1685.005 (verified against attack.mitre.org).
     # --- Data Encrypted for Impact (T1486) — ransomware ---
-    ("files have been encrypted", "T1486", "Data Encrypted for Impact", "ransom note: files have been encrypted"),
-    ("your network has been encrypted", "T1486", "Data Encrypted for Impact", "ransom note: your network has been encrypted"),
-    ("how_to_decrypt", "T1486", "Data Encrypted for Impact", "ransom note filename: how_to_decrypt"),
+    (
+        "files have been encrypted", "T1486", "Data Encrypted for Impact",
+        "ransom note: files have been encrypted",
+    ),
+    (
+        "your network has been encrypted", "T1486", "Data Encrypted for Impact",
+        "ransom note: your network has been encrypted",
+    ),
+    (
+        "how_to_decrypt", "T1486", "Data Encrypted for Impact",
+        "ransom note filename: how_to_decrypt",
+    ),
     # --- Input Capture: Keylogging (T1056.001) ---
     ("getasynckeystate", "T1056.001", "Input Capture: Keylogging", "GetAsyncKeyState"),
     ("getkeyboardstate", "T1056.001", "Input Capture: Keylogging", "GetKeyboardState"),
     # --- Credentials from Web Browsers (T1555.003) ---
-    ("moz_logins", "T1555.003", "Credentials from Web Browsers", "moz_logins (Firefox login store)"),
-    ("user data\\default\\login data", "T1555.003", "Credentials from Web Browsers", "Chrome 'Login Data' credential store"),
+    (
+        "moz_logins", "T1555.003", "Credentials from Web Browsers",
+        "moz_logins (Firefox login store)",
+    ),
+    (
+        "user data\\default\\login data", "T1555.003", "Credentials from Web Browsers",
+        "Chrome 'Login Data' credential store",
+    ),
     # --- System Owner/User Discovery (T1033) ---
     ("whoami /all", "T1033", "System Owner/User Discovery", "whoami /all"),
     ("whoami /priv", "T1033", "System Owner/User Discovery", "whoami /priv"),
@@ -303,8 +321,14 @@ _BEHAVIOR_CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ("launchctl load", "T1543.001", "Launch Agent", "launchctl load"),
     ("library/launchagents", "T1543.001", "Launch Agent", "~/Library/LaunchAgents"),
     # --- Disable or Modify System Firewall (T1686.003) ---
-    ("advfirewall set allprofiles state off", "T1686.003", "Disable or Modify System Firewall", "netsh advfirewall set allprofiles state off"),
-    ("firewall set opmode disable", "T1686.003", "Disable or Modify System Firewall", "netsh firewall set opmode disable"),
+    (
+        "advfirewall set allprofiles state off", "T1686.003", "Disable or Modify System Firewall",
+        "netsh advfirewall set allprofiles state off",
+    ),
+    (
+        "firewall set opmode disable", "T1686.003", "Disable or Modify System Firewall",
+        "netsh firewall set opmode disable",
+    ),
     # --- Clear Windows Event Logs (T1685.005) ---
     ("wevtutil cl", "T1685.005", "Clear Windows Event Logs", "wevtutil cl"),
     ("clear-eventlog", "T1685.005", "Clear Windows Event Logs", "Clear-EventLog"),
