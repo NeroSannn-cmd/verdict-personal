@@ -1,38 +1,11 @@
-"""Pytest fixtures shared across all test modules.
-
-Why this file exists
-====================
-
-`verdict_api.db.pool._pool` is a module-level singleton. The audit found that
-`test_dashboard_summary.py` failed with psycopg pool-exhaustion errors when
-run *after* `test_alerts_auth.py` (3 reproducible failures, captured in
-`docs/security/2026-05-15-pentest-audit.md`). Root cause: the success-path
-ingest test in `test_alerts_auth.py::test_ingest_token_configured_correct_header_accepts`
-caused production code to construct a real `ConnectionPool`, and that
-singleton leaked into every subsequent test module — handing out closed or
-exhausted connections to downstream tests that *thought* they were running
-against a clean state because their fixtures monkeypatched `settings.database_url`
-(which has no effect on an already-constructed pool — the constructor runs
-exactly once per process).
-
-Two singletons leak this way:
-
-- `verdict_api.db.pool._pool` (psycopg ConnectionPool)
-- `verdict_api.llm.analyze_chain._anthropic_client` (AsyncAnthropic)
-
-Both get nulled out at MODULE boundaries below — see the fixture docstring
-for why module-scope and not function-scope. Within a module the singletons
-behave as production does (lazy, reusable). Between modules they get reset
-so a test module that thinks it starts clean actually does.
-"""
+"""Pytest fixtures shared across all test modules."""
 
 from __future__ import annotations
-
-import contextlib
 
 import pytest
 
 from verdict_api.config import settings
+from verdict_api.llm import analyze_chain
 from verdict_api.ratelimit import reset_analyze_limiter
 from verdict_api.store import reports
 
@@ -50,52 +23,8 @@ def _local_client_defaults(monkeypatch):
 
 
 @pytest.fixture(autouse=True, scope="module")
-def _reset_module_singletons():
-    """Reset process-global state at MODULE boundaries, not per-test.
-
-    Scope rationale
-    ---------------
-    The audit failure was cross-MODULE leak: `test_alerts_auth.py` constructed
-    a real ConnectionPool, then `test_dashboard_summary.py` inherited the
-    exhausted/closed singleton from it. WITHIN a module, tests are written
-    to share the pool happily (their fixtures monkeypatch settings and
-    expect the pool to either not exist yet or be reusable).
-
-    A function-scoped reset would null the pool BEFORE every test in
-    `test_alerts_auth.py`, forcing a real Neon TLS handshake per test when
-    a developer has DATABASE_URL pointing at prod — ~5–10s × N tests is a
-    suite-killer. Module scope means: reuse within a module (fast), reset
-    between modules (correct).
-
-    Before+after pattern: defensive on entry in case a previous module
-    failed mid-teardown, then clean exit so the next module starts fresh.
-    """
-    _null_out_singletons()
+def _reset_model_client():
+    """Drop the lazily built model client between test modules."""
+    analyze_chain._anthropic_client = None
     yield
-    _null_out_singletons()
-
-
-def _null_out_singletons() -> None:
-    # Pool — close cleanly if open, then drop the reference.
-    try:
-        from verdict_api.db import pool as _pool_mod
-
-        existing = getattr(_pool_mod, "_pool", None)
-        if existing is not None:
-            # Pool may already be in a bad state (e.g. closed by a previous
-            # teardown). Suppressing here is the whole point of the reset —
-            # we just want the reference dropped so the next test gets a
-            # fresh construction.
-            with contextlib.suppress(Exception):
-                existing.close()
-        _pool_mod._pool = None
-    except ImportError:
-        pass
-
-    # AsyncAnthropic client: drop the reference; the SDK has no close().
-    try:
-        from verdict_api.llm import analyze_chain as _chain_mod
-
-        _chain_mod._anthropic_client = None
-    except ImportError:
-        pass
+    analyze_chain._anthropic_client = None

@@ -15,6 +15,7 @@ the extractors themselves land in commits 2–4.
 """
 from __future__ import annotations
 
+import warnings
 from datetime import UTC, datetime
 
 import pytest
@@ -205,3 +206,12 @@ def test_filename_length_bounded():
 def test_latency_ms_must_be_non_negative():
     with pytest.raises(ValidationError):
         _minimal_result(latency_ms=-1)
+
+
+def test_pe_section_sizes_serialise_as_numbers_without_warnings():
+    """The analyzer stores integer sizes; the schema used to declare str|float."""
+    pe = PeInfo(sections=[{"name": ".text", "entropy": 6.5, "raw_size": 4096}])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert pe.model_dump()["sections"][0]["raw_size"] == 4096
+    assert type(PeInfo.model_validate_json(pe.model_dump_json()).sections[0]["raw_size"]) is int

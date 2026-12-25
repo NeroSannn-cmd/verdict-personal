@@ -25,9 +25,8 @@ Design choices worth surfacing:
    the other extractors found. A blanket 500 here would mean a single bad
    sample takes down the whole analyze path — too aggressive.
 
-4. **The IOC bundle shape matches ``routes/alerts.py::_extract_iocs`` output
-   verbatim.** When commit 5 factors that helper out into
-   ``enrichment/ioc_extract.py`` we want a drop-in, not a translation layer.
+4. **One IOC bundle shape** (``IocBundle``) is used by extraction, the report
+   and the detection pack.
 
 5. **No raw bytes anywhere.** ``strings.value`` is decoded text; binary blobs
    stay on the server side. The response is JSON-safe by construction.
@@ -110,7 +109,7 @@ class PeInfo(BaseModel):
 
     # Section names + their entropy. High-entropy (>7.0) sections are a classic
     # packer signal worth surfacing to the LLM chain in #19.
-    sections: list[dict[str, str | float]] = Field(default_factory=list)
+    sections: list[dict[str, str | int | float]] = Field(default_factory=list)
 
     imports: list[str] = Field(default_factory=list)  # DLL names
     # function-level: VirtualAlloc, CreateRemoteThread, ...
@@ -195,11 +194,7 @@ class PdfInfo(BaseModel):
 
 
 class IocBundle(BaseModel):
-    """Same shape as ``routes/alerts.py::_extract_iocs`` returns.
-
-    Kept in sync with that helper deliberately — commit 5 will factor it out
-    into ``enrichment/ioc_extract.py`` and both call sites will use this model.
-    """
+    """Extracted indicators, by type."""
 
     ipv4: list[str] = Field(default_factory=list)
     ipv6: list[str] = Field(default_factory=list)
@@ -222,8 +217,7 @@ class YaraHit(BaseModel):
 
 
 class CtiHit(BaseModel):
-    """One curated CTI feed match. Mirrors ``enrichment.cti.CtiMatch`` but
-    as a Pydantic model so it serialises cleanly into the envelope."""
+    """One curated threat-intel match. Unused while no feed is checked."""
 
     ioc_type: str
     value: str

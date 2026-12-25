@@ -1,38 +1,15 @@
-"""Shared IOC extraction for both alert and analysis pipelines.
+"""IOC extraction: one regex set over text taken from a sample.
 
-Two callers need the same regex set:
-
-1. **/v1/alerts/ingest** — flattens a Wazuh alert JSON into a string and pulls
-   out IPv4 / URL / hash / domain candidates for Haiku triage + correlation.
-2. **/v1/analyze** (M2) — pulls IOCs from the analyzer outputs: extracted
-   strings, PE imports/sections, PDF embedded URIs, Office external
-   relationships. Feeds the bundle into the same ``cti.lookup_iocs`` for
-   enrichment against the curated CTI feed.
-
-Both must agree on what an IOC *is* — otherwise a domain that lights up the
-alert pipeline won't light up the analyse pipeline, and the analyst sees
-inconsistent verdicts for the same indicator. One regex set, one private
-walker, two public surfaces.
+``extract_from_analysis`` turns analyzer outputs (strings, PE imports, PDF
+names, Office external relationships) into an ``IocBundle``.
+``extract_from_alert`` does the same for arbitrary nested data.
 
 Design contract:
-- **Never raises.** Garbage input returns an empty bundle. Defensive because
-  the alert payload is attacker-controlled and the analyser inputs are
-  attacker-derived.
-- **Bounded outputs.** Every IOC list is capped — defends both the response
-  envelope size and the downstream LLM prompt budget. Caps mirror what
-  ``routes/alerts.py`` shipped before this refactor (16 / 32) so existing
-  behaviour is preserved exactly.
-- **Private IPs / RFC1918 dropped.** Matches the alerts route's prior
-  behaviour. Internal lateral-movement IOCs live in the agent metadata, not
-  in the IP soup.
-- **Domain noise filter.** Same blocklist as the alerts route — wazuh.*
-  internal hostnames slip through the loose domain regex otherwise.
-- **Hash lowercased.** The CTI feed stores hashes lowercase; we normalise at
-  extraction time so the cti.lookup_iocs join works without per-call .lower().
-
-Why not a third surface for the LLM prompt? The bundle IS the prompt context —
-the route passes it through ``IocBundle.model_dump_json()`` directly. The
-output cap doubles as the prompt-token cap.
+- **Never raises.** Input is attacker-derived; garbage returns an empty bundle.
+- **Bounded outputs.** Every IOC list is capped.
+- **Private IPs / RFC1918 dropped.**
+- **Domain noise filter** for names the loose domain regex would otherwise take.
+- **Hashes lowercased.**
 """
 
 from __future__ import annotations
@@ -54,7 +31,7 @@ logger = logging.getLogger("verdict.enrichment.ioc_extract")
 # --------------------------------------------------------------------------- #
 # Regex set — single source of truth                                          #
 # --------------------------------------------------------------------------- #
-# These mirror the patterns previously in routes/alerts.py. Loose-but-bounded:
+# Loose-but-bounded:
 # we'd rather miss the occasional exotic indicator than ship a regex with
 # catastrophic backtracking on a 25 MB analyse payload.
 
@@ -217,7 +194,7 @@ _DOMAIN_FILE_EXTENSIONS = frozenset(
     }
 )
 
-# Caps. Match what routes/alerts.py shipped pre-refactor — bumping any of
+# Caps. bumping any of
 # these is a deliberate, separate decision (it widens the prompt + response
 # surface for both pipelines).
 _CAP_IPV4 = 32
@@ -406,39 +383,14 @@ def _bundle_from_blob(blob: str) -> IocBundle:
 
 
 # --------------------------------------------------------------------------- #
-# Public surface — alert pipeline                                             #
+# Public surface — nested data                                                #
 # --------------------------------------------------------------------------- #
 
 
 def extract_from_alert(payload: Any) -> IocBundle:
-    """IOCs from a Wazuh alert JSON payload.
-
-    Flattens the (potentially deeply nested) JSON into a string corpus and
-    runs the regex set. Same behaviour as the previous
-    ``routes/alerts.py::_extract_iocs`` for ipv4/url/hash/domain — adds
-    ipv6/email surfaces that the bundle schema carries.
-    """
+    """IOCs from any nested dict, list or string."""
     blob = _flatten(payload)
     return _bundle_from_blob(blob)
-
-
-def bundle_to_legacy_dict(bundle: IocBundle) -> dict[str, list[str]]:
-    """Adapter for callers that still expect the old four-key dict shape.
-
-    ``routes/alerts.py`` ships ``IngestResponse.iocs: dict[str, list[str]]``
-    and external consumers (Wazuh integration, downstream dashboard) parse
-    that exact shape. Don't widen it in commit 5 — that's a separate API
-    change with its own coordination cost.
-
-    ``enrichment/cti.py::lookup_iocs`` also takes this dict shape. Keeping
-    the adapter means cti.py doesn't need to change in this commit.
-    """
-    return {
-        "ipv4": list(bundle.ipv4),
-        "urls": list(bundle.urls),
-        "hashes": list(bundle.hashes),
-        "domains": list(bundle.domains),
-    }
 
 
 # --------------------------------------------------------------------------- #
@@ -652,6 +604,5 @@ __all__ = [
     "IocBundle",  # re-export for convenience
     "extract_from_alert",
     "extract_from_analysis",
-    "bundle_to_legacy_dict",
     "classify_ioc_contexts",
 ]

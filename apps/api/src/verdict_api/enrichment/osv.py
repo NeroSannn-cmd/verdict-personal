@@ -55,7 +55,7 @@ from datetime import datetime
 
 import httpx
 
-from verdict_api.db.cve_cache import get_cached_cves, put_cached_cves
+from verdict_api.enrichment.cve_cache import get_cached_cves, put_cached_cves
 from verdict_api.enrichment.nvd import backfill_from_nvd
 from verdict_api.schemas.analysis import CveFinding, LlmVerdict
 
@@ -271,7 +271,7 @@ async def enrich_cves(verdict: LlmVerdict | None) -> list[CveFinding]:
     """Ground every CVE the verdict narrative cites, cache-first.
 
     Extracts ids from ``verdict.summary`` + ``verdict.report_markdown``. Each id
-    is served from the durable cross-scan cache (:mod:`db.cve_cache`) when a
+    is served from the in-memory cache (:mod:`enrichment.cve_cache`) when a
     fresh entry exists; only cache-misses are grounded over the network (OSV,
     then NVD for OSV-unverified ids), and those fresh results are written back
     to the cache so the next scan that cites them is instant. Returns one

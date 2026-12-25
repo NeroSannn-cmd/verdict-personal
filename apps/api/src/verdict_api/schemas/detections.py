@@ -40,7 +40,6 @@ Assurance level of each artifact (orthogonal to kind):
                     rule carries a ``schema_note`` telling the analyst to map
                     the fields to their own stack.
 
-Gating: this endpoint is Researcher+ only (see ``routes/detections.py``).
 Rules are emitted ONLY for ``suspicious`` / ``likely_malicious`` verdicts —
 a clean/unknown file has nothing to block, and emitting "block these"
 artifacts for a clean file would be the trust-killer we are avoiding.

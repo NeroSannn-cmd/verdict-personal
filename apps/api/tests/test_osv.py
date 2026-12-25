@@ -31,7 +31,7 @@ def _no_nvd_backfill(monkeypatch):
 
     ``enrich_cves`` now (1) runs ``backfill_from_nvd`` over OSV-unverified ids,
     which builds a *real* httpx client against NVD, and (2) reads/writes the
-    durable ``db.cve_cache``. These tests only monkeypatch the OSV client, so
+    in-memory ``enrichment.cve_cache``. These tests only monkeypatch the OSV client, so
     stub both extra layers to no-ops: the NVD pass has its own suite in
     ``test_nvd.py`` and the cache its own in ``test_cve_cache.py``. Stubbing the
     cache to "always miss / never write" also keeps the OSV tests hermetic

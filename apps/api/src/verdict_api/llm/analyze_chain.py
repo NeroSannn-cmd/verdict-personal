@@ -24,8 +24,7 @@ Security: every attacker-shaped field (filename, content_type, PE imports,
 strings, IOC values, CTI tags, YARA rule meta) is wrapped in
 ``<untrusted>...</untrusted>`` via ``_prompt_safety.wrap_untrusted``. The
 system prompts include ``UNTRUSTED_TAG_CONTRACT`` so the model is told to
-treat anything inside those tags as evidence, not instructions. Mirrors the
-shape used by ``correlation/pipeline.py`` and ``routes/alerts.py``.
+treat anything inside those tags as evidence, not instructions.
 
 Failure model: ``run_analyze_chain`` NEVER raises. Per-step failures land as
 ``LlmVerdict(label="unknown", summary="...")`` so the route's response
@@ -1061,16 +1060,8 @@ def _lolbas_line(result: AnalysisResult) -> str:
 def _get_client() -> Any | None:
     """Return a lazily-constructed AsyncAnthropic, or None if SDK is missing.
 
-    ``max_retries=4`` (2026-05-31 pre-launch latency pass, down from 8). The
-    8-retry value is appropriate for the latency-insensitive batch jobs
-    (``routes/alerts.py``, ``correlation/pipeline.py`` — the weekly
-    injection-corpus run that absorbs sustained 529 OverloadedError bursts).
-    But ``/v1/analyze`` is an INTERACTIVE upload: a user is staring at the
-    progress bar. Eight retries with exponential backoff can stack into
-    30–60s of dead air on a transient overload, which reads as "the product
-    hung". Four retries keeps real resilience while bounding the worst-case
-    wait — a genuinely sustained outage should fail fast and let the user
-    retry, not freeze the tab.
+    ``max_retries=4``: the upload is interactive, so a sustained outage should
+    fail fast rather than leave the page hanging.
     """
     global _anthropic_client
     if _anthropic_client is not None:
@@ -1089,9 +1080,8 @@ def _get_client() -> Any | None:
 def _extraction_is_empty(result: AnalysisResult) -> bool:
     """True if no extractor found anything worth burning an LLM token on.
 
-    Cost-as-DoS defense — same shape as ``routes/alerts.py::_alert_is_empty``.
-    A caller holding a leaked token could otherwise POST 100-byte empty files
-    in a loop and bleed the Anthropic budget at near-zero attacker cost.
+    Cost defence: a runaway script could otherwise POST 100-byte empty files
+    in a loop and spend the model budget.
     """
     iocs = result.iocs
     has_iocs = bool(

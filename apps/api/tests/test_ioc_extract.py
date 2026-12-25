@@ -3,21 +3,6 @@
 Two surfaces to exercise:
 - ``extract_from_alert(payload)`` — Wazuh-style JSON in, ``IocBundle`` out
 - ``extract_from_analysis(...)`` — analyser outputs in, ``IocBundle`` out
-
-Plus the ``bundle_to_legacy_dict`` adapter that keeps the alerts route's
-public response shape stable.
-
-Coverage goals:
-1. Behaviour parity with the pre-M2 ``routes/alerts.py::_extract_iocs`` —
-   same alert produces the same legacy dict.
-2. Per-category caps (IPV4/URL/HASH/DOMAIN/EMAIL/IPV6).
-3. Private/RFC1918 IPv4 dropped.
-4. Domain noise filter (wazuh.* internal hostnames).
-5. Hash normalised lowercase.
-6. Garbage / pathological inputs never raise (recursion limit, mixed types).
-7. Analyser-output path picks up IOCs from strings + PE imports +
-   Office external rels + PDF embedded filenames.
-8. ``_MAX_BLOB_BYTES`` short-circuit on giant payloads.
 """
 
 from __future__ import annotations
@@ -29,7 +14,6 @@ from verdict_api.enrichment.ioc_extract import (
     _CAP_IPV4,
     _CAP_URL,
     _MAX_BLOB_BYTES,
-    bundle_to_legacy_dict,
     extract_from_alert,
     extract_from_analysis,
 )
@@ -246,31 +230,6 @@ def test_blob_budget_short_circuits():
 # --------------------------------------------------------------------------- #
 
 
-def test_legacy_dict_shape_unchanged():
-    """``bundle_to_legacy_dict`` MUST emit exactly the four keys the old
-    ``routes/alerts.py::_extract_iocs`` shipped. External consumers parse
-    this shape — adding/dropping a key is an API-level change."""
-    b = IocBundle(
-        ipv4=["1.2.3.4"],
-        ipv6=["2001:db8::1"],
-        domains=["evil.com"],
-        urls=["https://evil.com/x"],
-        hashes=["d41d8cd98f00b204e9800998ecf8427e"],
-        emails=["a@b.com"],
-    )
-    legacy = bundle_to_legacy_dict(b)
-    assert set(legacy.keys()) == {"ipv4", "urls", "hashes", "domains"}
-    assert legacy["ipv4"] == ["1.2.3.4"]
-    assert legacy["urls"] == ["https://evil.com/x"]
-    assert legacy["hashes"] == ["d41d8cd98f00b204e9800998ecf8427e"]
-    assert legacy["domains"] == ["evil.com"]
-    # ipv6 + emails MUST NOT leak into the legacy shape.
-    assert "ipv6" not in legacy
-    assert "emails" not in legacy
-
-
-# --------------------------------------------------------------------------- #
-# Analyse pipeline — pulls IOCs from analyser outputs                         #
 # --------------------------------------------------------------------------- #
 
 
