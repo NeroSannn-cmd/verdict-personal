@@ -5,12 +5,16 @@ from __future__ import annotations
 import io
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
+from verdict_api.analyzers import office
 from verdict_api.analyzers import strings as strings_mod
+from verdict_api.detections import build_detection_pack
 from verdict_api.enrichment import ioc_extract
 from verdict_api.enrichment.ioc_extract import extract_from_analysis
 from verdict_api.main import app
+from verdict_api.schemas.analysis import AnalysisResult, LlmVerdict
 
 client = TestClient(app)
 
@@ -131,3 +135,28 @@ def test_indicator_in_an_unbroken_run_across_a_chunk_edge_is_found() -> None:
     size = ioc_extract._CHUNK
     text = "x" * (size - 10) + "/http://edge.example.com/y "
     assert "http://edge.example.com/y" in extract_from_analysis(text=text).urls
+
+
+_SHADOWS = b"vssadmin delete shadows /all /quiet\n"
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [(_SHADOWS, True), (b"abcd\n" * 3000 + _SHADOWS, True), (b"abcd\n" * 3000, False)],
+    ids=["plain", "padded", "absent"],
+)
+def test_behaviour_markers_survive_padding(data: bytes, expected: bool) -> None:
+    body = _upload(data)
+    stored = AnalysisResult.model_validate(body)
+    stored = stored.model_copy(update={"verdict": LlmVerdict(label="suspicious", confidence=0.5,
+                                                             summary="t")})
+    techniques = [t.technique for t in build_detection_pack(stored).observed_techniques]
+    assert ("T1490" in techniques) is expected
+
+
+@pytest.mark.parametrize(
+    "target", [r"\\host.example.com\share\t.dotm", "file://host.example.com/share/t.dotm"]
+)
+def test_network_share_template_is_reported(target: str) -> None:
+    raw = f'<Relationship Target="{target}" TargetMode="External"/>'.encode()
+    assert office._external_urls(raw) == [target]

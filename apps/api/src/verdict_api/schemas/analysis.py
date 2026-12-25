@@ -438,6 +438,9 @@ class AnalysisResult(BaseModel):
     # the prompts must say no feed was checked.
     cti_hits: list[CtiHit] = Field(default_factory=list)
     threat_feed_checked: bool = False
+    # Behaviour-catalogue literals found anywhere in the file (never the file's
+    # own bytes); the detection pack reads them.
+    behavior_markers: list[str] = Field(default_factory=list)
     # Per-IOC "what it is / what it's used for" descriptors, keyed by the
     # lowercased IOC value. Deterministic, advisory/presentational only — built
     # by ``enrichment.ioc_describe.describe_iocs`` from OS-artifact + CTI + type

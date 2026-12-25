@@ -283,7 +283,8 @@ def _safe_decode(raw: Any) -> str:
 
 
 def _external_urls(raw: bytes) -> list[str]:
-    """The http(s) targets of external relationships in one ``.rels`` part."""
+    """The network targets (web or file share) of external relationships in
+    one ``.rels`` part."""
     wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
     text = raw.decode("utf-16" if wide else "utf-8", errors="replace")
     urls: list[str] = []
@@ -294,7 +295,7 @@ def _external_urls(raw: bytes) -> list[str]:
         }
         target = attrs.get("Target", "").strip()
         if attrs.get("TargetMode", "").lower() == "external" and target.lower().startswith(
-            ("http://", "https://")
+            ("http://", "https://", "\\\\", "file://")
         ):
             urls.append(target)
     return urls

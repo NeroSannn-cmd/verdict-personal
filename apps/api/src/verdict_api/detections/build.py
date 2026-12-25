@@ -340,6 +340,13 @@ _BEHAVIOR_CATALOG: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def behavior_markers(text: str) -> list[str]:
+    """Catalogue markers present anywhere in a file's printable text. Recorded
+    at upload time, because a report keeps only the first strings."""
+    lower = text.lower()
+    return sorted({marker for marker, *_ in _BEHAVIOR_CATALOG if marker in lower})
+
+
 def _behavioral_signals(result: AnalysisResult) -> dict[str, dict[str, object]]:
     """Scan the analyser output for ATT&CK technique markers.
 
@@ -356,6 +363,7 @@ def _behavioral_signals(result: AnalysisResult) -> dict[str, dict[str, object]]:
             v = getattr(s, "value", None)
             if isinstance(v, str):
                 corpus.append(v)
+        corpus.extend(result.behavior_markers)
         pe = result.pe
         if pe is not None:
             corpus.extend(pe.imports or [])

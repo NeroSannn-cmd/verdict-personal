@@ -30,6 +30,7 @@ from verdict_api.analyzers import pdf as pdf_mod
 from verdict_api.analyzers import pe as pe_mod
 from verdict_api.analyzers import strings as strings_mod
 from verdict_api.analyzers import yara_scan
+from verdict_api.detections.build import behavior_markers
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_describe import describe_iocs
 from verdict_api.enrichment.ioc_extract import (
@@ -325,6 +326,7 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             "trusted_os_binary": trusted_os_binary,
             "trust_reason": trust_reason,
             "lolbas_hits": lolbas_hits,
+            "behavior_markers": behavior_markers(text),
         }
 
 
@@ -412,6 +414,7 @@ async def analyze(
         reputation_checked=reputation_checked,
         related_indicators=related_indicators,
         lolbas_hits=static["lolbas_hits"],
+        behavior_markers=static["behavior_markers"],
         trusted_os_binary=static["trusted_os_binary"],
         trust_reason=static["trust_reason"],
         verdict=None,  # filled by #19 chain below (skipped if trusted_os_binary)
