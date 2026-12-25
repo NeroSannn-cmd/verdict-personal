@@ -28,9 +28,12 @@ def wrap_untrusted(body: str) -> str:
     return f"{_UNTRUSTED_OPEN}\n{safe}\n{_UNTRUSTED_CLOSE}"
 
 
-# Shared by every system prompt. No feed is consulted by this build.
+# Shared by every system prompt. No curated feed is consulted by this build;
+# optional community reputation lookups are reported separately.
 NO_FEED_NOTICE = (
-    "THREAT FEED: no threat-intelligence feed was checked for this sample. That "
+    "THREAT FEED: no curated threat-intelligence feed was checked for this "
+    "sample. Community reputation results, if any were looked up, appear only "
+    "under ioc_reputation. A missing feed or a missing result "
     "is missing information, NOT evidence that the sample or its indicators are "
     "clean. Never write that a feed returned no hits or that an indicator is "
     "unlisted."

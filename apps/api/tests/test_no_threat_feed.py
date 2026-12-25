@@ -80,5 +80,5 @@ def test_signed_software_note_does_not_claim_a_feed_miss():
         _result(pe=pe), "suspicious", 0.6, "s"
     )
     assert label == "clean"
-    assert "no threat-intel feed was checked" in summary
+    assert "no curated threat feed was checked" in summary
     assert "threat-intel hit" not in summary

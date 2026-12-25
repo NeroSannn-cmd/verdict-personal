@@ -915,7 +915,7 @@ def _clamp_for_reputably_signed_clean_profile(
             " [reputably-signed clean profile: Authenticode signature verified "
             "and chains to a public code-signing root, with no static red flag. "
             "A verified signature is affirmative provenance, so 'clean' is "
-            "correct; no threat-intel feed was checked]"
+            "correct; no curated threat feed was checked]"
         )
         return "clean", 0.8, (summary + clean_note)[:4000]
     packed_note = (
@@ -1207,7 +1207,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
             for h in result.cti_hits[:15]
         )
     ) if result.cti_hits else ""
-    feed_line = f"cti_hits={cti_block}" if cti_block else "threat_feed=not_checked"
+    feed_line = f"cti_hits={cti_block}" if cti_block else "curated_threat_feed=not_checked"
 
     strings_block = wrap_untrusted(
         " | ".join(s.value for s in result.strings[:30])
@@ -1363,7 +1363,7 @@ def _build_enrich_prompt(result: AnalysisResult, triage_summary: str) -> str:
             for h in result.cti_hits[:15]
         )
     ) if result.cti_hits else ""
-    feed_line = f"cti_hits={cti_block}" if cti_block else "threat_feed=not_checked"
+    feed_line = f"cti_hits={cti_block}" if cti_block else "curated_threat_feed=not_checked"
     reputation_block = wrap_untrusted(
         "; ".join(
             f"{r.source}:{r.ioc_type}={r.value} malicious={r.malicious} "
