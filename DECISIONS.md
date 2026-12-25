@@ -9,9 +9,10 @@
 | 2026-12-25 | One community source alone caps at "suspicious" in code. Two sources, a curated hit, a static red flag or a LOLBAS reference let "likely malicious" stand | Leave it to the prompt | File contents reach the model, so a rule the model can be talked out of is not a rule |
 | 2026-12-25 | Any non-padding bytes in the certificate table mean "not verified" | Tolerate vendor extras | Those bytes are unsigned. Cost: 1 of 519 real files loses its signed status (it is not marked malicious for that) |
 | 2026-12-25 | Skip the macro scan above 16 MiB per embedded part, 32 MiB in total | No limit | The parser loads each part into memory. The report says the scan was skipped |
-
-## Open (decide in Phase 1)
-- Report storage without Postgres. Proposed: a small SQLite store.
+| 2026-12-25 | Keep reports in memory (50 entries, 64 MiB) | SQLite, as first proposed | Nothing derived from a sample is written to disk, and there is no schema to maintain. Cost: a restart empties it |
+| 2026-12-25 | Reject a foreign Host or Origin in the API | Rely on the 127.0.0.1 bind | With no accounts, any web page could post to localhost, and DNS rebinding could read reports |
+| 2026-12-25 | Drop the threat feed; reports and prompts say none was checked | Keep an empty table | An empty feed reads as "no hits", which is false evidence of innocence |
+| 2026-12-25 | No deterministic verdict without an API key | Add a rule-based verdict | That is a new feature |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
