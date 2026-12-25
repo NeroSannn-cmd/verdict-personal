@@ -1,0 +1,204 @@
+"""Resource limits inside the Office parsing libraries.
+
+A small file can make olevba and olefile run for hours or use gigabytes: a
+macro stream that expands 680 times, a sector chain that loops, a stream listed
+thousands of times, a zlib part with no size limit. Neither library takes a
+limit, so the functions that do the unbounded work are wrapped here.
+
+The wrappers act only inside :func:`limits`, and only for the calling thread.
+One item that is too large is cut and the scan goes on. A file that uses up a
+whole budget stops the scan with :class:`LimitReached`.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+MiB = 1024 * 1024
+
+# Bytes read from OLE streams and handed to the decompressors, per file.
+MAX_READ = 256 * MiB
+# Decompressed output, per file and per item.
+MAX_OUTPUT = 32 * MiB
+MAX_MACRO_STREAM = 8 * MiB
+MAX_ZLIB_PART = 16 * MiB
+# Embedded PowerPoint storages, each of which is parsed as a file of its own.
+MAX_STORAGES = 256
+_MAX_ZLIB_TRIES = 16
+# olevba's own pattern for this is a str, which fails on bytes.
+_ZLIB_HEADER = re.compile(rb"\x78")
+
+_local = threading.local()
+_install_lock = threading.Lock()
+_installed = False
+
+
+class LimitReached(BaseException):
+    """Not an ``Exception``: the libraries catch those and carry on."""
+
+
+class Budget:
+    def __init__(self) -> None:
+        self.read = 0
+        self.output = 0
+        self.storages = 0
+        self.notes: set[str] = set()
+
+    def stop(self, note: str) -> None:
+        self.notes.add(note)
+        raise LimitReached(note)
+
+    def charge_read(self, size: int) -> None:
+        self.read += size
+        if self.read > MAX_READ:
+            self.stop("too much stream data")
+
+    def charge_output(self, size: int) -> None:
+        self.output += size
+        if self.output > MAX_OUTPUT:
+            self.stop("too much decompressed data")
+
+    def charge_storage(self) -> None:
+        self.storages += 1
+        if self.storages > MAX_STORAGES:
+            self.stop("too many embedded storages")
+
+
+def _budget() -> Budget | None:
+    return getattr(_local, "budget", None)
+
+
+@contextmanager
+def limits() -> Iterator[Budget]:
+    """Apply the limits to the library calls made inside the block."""
+    _install()
+    previous = _budget()
+    _local.budget = budget = Budget()
+    try:
+        yield budget
+    finally:
+        _local.budget = previous
+
+
+def _inflate(data: Any, budget: Budget) -> tuple[bytes, bool]:
+    """``(output, complete)`` for one zlib stream, cut at the part limit."""
+    decompressor = zlib.decompressobj()
+    out = decompressor.decompress(data, MAX_ZLIB_PART + 1)
+    if len(out) > MAX_ZLIB_PART:
+        budget.notes.add("a compressed part was cut")
+        out = out[:MAX_ZLIB_PART]
+        complete = True
+    else:
+        complete = decompressor.eof
+    budget.charge_output(len(out))
+    return out, complete
+
+
+def _install() -> None:
+    global _installed
+    with _install_lock:
+        if _installed:
+            return
+
+        import olefile  # type: ignore[import-untyped]
+        from oletools import olevba, ppt_parser  # type: ignore[import-untyped]
+
+        open_stream = olefile.OleFileIO._open
+        decompress_vba = olevba.decompress_stream
+        extract_mso = olevba.mso_file_extract
+        inflate_storage = ppt_parser.iterative_decompress
+        read_storage = ppt_parser.PptParser.read_vba_storage_data
+
+        def limited_open(self, start, size=olefile.UNKNOWN_SIZE, force_FAT=False):  # noqa: N803
+            budget = _budget()
+            known = size != olefile.UNKNOWN_SIZE
+            # Charged first: a looping chain makes the library read ``size``
+            # bytes however small the file is.
+            if budget and known:
+                budget.charge_read(size)
+            stream = open_stream(self, start, size, force_FAT)
+            if budget and not known:
+                budget.charge_read(stream.size)
+            return stream
+
+        def limited_decompress(compressed_container):
+            budget = _budget()
+            data = compressed_container
+            if budget is None:
+                return decompress_vba(data)
+            # Charged first: the library copies the rest of a stream for every
+            # match in it, valid or not.
+            budget.charge_read(len(data))
+            if not data or data[0] != 1:
+                return decompress_vba(data)
+            # Chunks are independent, so the library gets one at a time and the
+            # output can be checked between them.
+            out = bytearray()
+            pos = 1
+            while pos < len(data):
+                size = (int.from_bytes(data[pos : pos + 2], "little") & 0x0FFF) + 3
+                piece = decompress_vba(bytearray(b"\x01") + data[pos : pos + size])
+                pos += size
+                budget.charge_output(len(piece))
+                out += piece
+                if len(out) > MAX_MACRO_STREAM:
+                    budget.notes.add("a macro stream was cut")
+                    del out[MAX_MACRO_STREAM:]
+                    break
+            return bytes(out)
+
+        def limited_mso(data):
+            budget = _budget()
+            if budget is None:
+                return extract_mso(data)
+            # The offsets the library tries, then each zlib header it can find.
+            offsets = [0x32, 0x22A]
+            if len(data) >= 0x20:
+                offsets.insert(0, int.from_bytes(data[0x1E:0x20], "little") + 46)
+            for match in _ZLIB_HEADER.finditer(data):
+                if len(offsets) >= _MAX_ZLIB_TRIES:
+                    break
+                offsets.append(match.start())
+            view = memoryview(data)
+            for start in offsets:
+                budget.charge_read(len(view[start:]))
+                try:
+                    out, complete = _inflate(view[start:], budget)
+                except zlib.error:
+                    continue
+                if complete:
+                    return out
+            raise olevba.MsoExtractionError("Unable to decompress data from a MSO/ActiveMime file")
+
+        def limited_inflate(stream, size, chunk_size=4096):
+            budget = _budget()
+            if budget is None:
+                return inflate_storage(stream, size, chunk_size)
+            budget.charge_storage()
+            data = stream.read(min(size, MAX_READ))
+            budget.charge_read(len(data))
+            try:
+                out, _complete = _inflate(data, budget)
+            except zlib.error as err:
+                return b"", len(data), err
+            return out, len(data), None
+
+        def limited_read_storage(self, storage):
+            data = read_storage(self, storage)
+            budget = _budget()
+            if budget:
+                budget.charge_storage()
+                budget.charge_read(len(data))
+            return data
+
+        olefile.OleFileIO._open = limited_open
+        olevba.decompress_stream = limited_decompress
+        olevba.mso_file_extract = limited_mso
+        ppt_parser.iterative_decompress = limited_inflate
+        ppt_parser.PptParser.read_vba_storage_data = limited_read_storage
+        _installed = True

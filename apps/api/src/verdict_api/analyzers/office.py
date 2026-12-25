@@ -45,6 +45,7 @@ import re
 import zipfile
 from typing import Any
 
+from verdict_api.analyzers import _olevba_limits
 from verdict_api.schemas.analysis import OleInfo
 
 logger = logging.getLogger("verdict.analyzers.office")
@@ -174,14 +175,32 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
         # Still return the rels info we collected.
         return info, errors
 
-    parser = None
+    with _olevba_limits.limits() as budget:
+        try:
+            parsed = _scan_macros(VBA_Parser, data, info, errors)
+        except _olevba_limits.LimitReached:
+            parsed = True
+    errors.extend(
+        f"office: resource limit, {note}; the macro scan is incomplete"
+        for note in sorted(budget.notes)
+    )
+    if not parsed and not info.external_relationships:
+        return None, errors
+    return info, errors
+
+
+def _scan_macros(vba_parser: Any, data: bytes, info: OleInfo, errors: list[str]) -> bool:
+    """Fill ``info`` from the file's VBA. False if olevba could not open it.
+
+    ``info`` is filled as each module is read, so that a scan stopped by a
+    resource limit keeps what it found.
+    """
     try:
-        parser = VBA_Parser("upload", data=data)
+        parser = vba_parser("upload", data=data)
     except Exception as e:  # noqa: BLE001
         # Not a parseable Office file (or hand-crafted to crash olevba).
-        # If we got rels info above, return it; otherwise None.
         errors.append(f"office: olevba parse failed ({e.__class__.__name__})")
-        return (info if info.external_relationships else None), errors
+        return False
 
     try:
         try:
@@ -194,25 +213,24 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
                 # extract_macros() yields (filename, stream_path, vba_filename, vba_code)
                 seen_triggers: set[str] = set()
                 seen_patterns: set[str] = set()
-                count = 0
                 for _, _, _vba_filename, vba_code in parser.extract_macros():
-                    if count >= _MAX_MACROS:
+                    if info.macro_count >= _MAX_MACROS:
+                        errors.append(f"office: only the first {_MAX_MACROS} modules were read")
                         break
-                    count += 1
+                    info.macro_count += 1
                     if not vba_code:
                         continue
                     source = vba_code if isinstance(vba_code, str) else _safe_decode(vba_code)
                     _scan_macro_source(source, seen_triggers, seen_patterns)
-                info.macro_count = count
-                info.autoexec_triggers = sorted(seen_triggers)
-                info.suspicious_patterns = sorted(seen_patterns)
+                    info.autoexec_triggers = sorted(seen_triggers)
+                    info.suspicious_patterns = sorted(seen_patterns)
             except Exception as e:  # noqa: BLE001
                 errors.append(f"office.extract_macros: {e.__class__.__name__}")
     finally:
         with contextlib.suppress(Exception):
             parser.close()
 
-    return info, errors
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -228,12 +246,14 @@ def _macro_parts_too_large(data: bytes) -> bool:
     total = 0
     try:
         with zipfile.ZipFile(buf) as zf:
-            entries = zf.infolist()
-            if len(entries) > _MAX_ZIP_ENTRIES:
+            # By name, as olevba reads them: every listing of a repeated name
+            # gets the last entry of that name.
+            names = zf.namelist()
+            if len(names) > _MAX_ZIP_ENTRIES:
                 return True
-            for zinfo in entries:
+            for name in names:
                 try:
-                    with zf.open(zinfo) as fh:
+                    with zf.open(name) as fh:
                         chunk = fh.read(len(_OLE_MAGIC))
                         if chunk != _OLE_MAGIC:
                             continue
