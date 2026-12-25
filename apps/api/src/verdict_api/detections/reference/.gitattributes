@@ -1,0 +1,10 @@
+# Vendored detection-rule references are pinned by content hash (index.json).
+# Force LF so git autocrlf can't rewrite line endings on checkout and break the
+# integrity check. Hashing is newline-canonical too (belt and suspenders).
+* text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.yar text eol=lf
+*.yara text eol=lf
+*.json text eol=lf
+*.md text eol=lf

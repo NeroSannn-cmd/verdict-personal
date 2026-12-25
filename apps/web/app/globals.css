@@ -1,0 +1,810 @@
+:root {
+  --bg: #0a0e14;
+  --bg-soft: #0f141c;
+  --bg-card: #111820;
+  --border: #1d2632;
+  --border-strong: #28344a;
+  --fg: #e6edf3;
+  --fg-dim: #8b98a5;
+  /* Was #5a6676 (≈2.6:1 on --bg-card — fails WCAG AA). Bumped for legibility
+     of meta text (hashes, timestamps, fineprint) while staying visibly
+     de-emphasised. */
+  --fg-faint: #74808f;
+  --accent: #7fdbff;
+  --accent-hover: #a8e6ff;
+  --accent-soft: rgba(127, 219, 255, 0.08);
+  --danger: #ff7070;
+  --danger-soft: rgba(255, 112, 112, 0.08);
+  --success: #7ee787;
+  /* Single source of truth for the "suspicious" / caution colour. Previously
+     hardcoded as #ffb454 in report-view.tsx + elsewhere — tokenised here so a
+     theme change is one edit. */
+  --warning: #ffb454;
+  --warning-soft: rgba(255, 180, 84, 0.1);
+  --radius: 12px;
+  --radius-sm: 8px;
+}
+
+/* Keyboard-focus ring — applies to every interactive element. There was no
+   global :focus-visible style before, so keyboard users got the browser
+   default (often invisible on dark backgrounds) or nothing on elements with
+   outline:none. This is a baseline a11y requirement. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* Pointer users don't get the ring (only :focus-visible does), so this is
+   purely additive for keyboard/AT navigation. */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.55;
+}
+
+body {
+  position: relative;
+  min-height: 100vh;
+  background-color: var(--bg);
+  background-image: radial-gradient(
+      ellipse at top,
+      rgba(127, 219, 255, 0.05),
+      transparent 60%
+    ),
+    linear-gradient(180deg, var(--bg) 0%, var(--bg) 100%);
+}
+
+/* Terminal-grid ambiance — a faint blueprint grid + a slow drifting accent
+   glow behind everything. Fixed + pointer-events:none so it never interferes
+   with content or scroll. This is the "less boring" backdrop. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: linear-gradient(
+      rgba(127, 219, 255, 0.022) 1px,
+      transparent 1px
+    ),
+    linear-gradient(90deg, rgba(127, 219, 255, 0.022) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(ellipse 90% 70% at 50% 0%, #000 35%, transparent 80%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 90% 70% at 50% 0%,
+    #000 35%,
+    transparent 80%
+  );
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  top: -25%;
+  left: 50%;
+  width: 70vw;
+  height: 60vh;
+  z-index: -1;
+  pointer-events: none;
+  transform: translateX(-50%);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(127, 219, 255, 0.07),
+    transparent 65%
+  );
+  filter: blur(20px);
+  animation: glow-drift 18s ease-in-out infinite alternate;
+}
+
+@keyframes glow-drift {
+  0% {
+    transform: translateX(-60%) translateY(0) scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(-40%) translateY(4%) scale(1.12);
+    opacity: 1;
+  }
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+a:hover {
+  color: var(--accent-hover);
+}
+
+em {
+  font-style: normal;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.page {
+  max-width: 880px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 3rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  gap: 4rem;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.brand-mark {
+  width: 27px;
+  height: 27px;
+  color: var(--accent);
+  filter: drop-shadow(0 0 6px rgba(127, 219, 255, 0.35));
+  transition: transform 220ms ease, filter 220ms ease;
+}
+.brand:hover .brand-mark {
+  transform: translateY(-1px) scale(1.04);
+  filter: drop-shadow(0 0 10px rgba(127, 219, 255, 0.55));
+}
+/* The "verdict node" at the chevron vertex breathes — a quiet live pulse. */
+.brand-mark circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: node-pulse 2.8s ease-in-out infinite;
+}
+@keyframes node-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.78);
+  }
+}
+.brand .wordmark {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  letter-spacing: 0.03em;
+  font-size: 1rem;
+  color: var(--fg);
+}
+.brand .wordmark .accent {
+  color: var(--accent);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  color: var(--fg-dim);
+  padding: 0.3rem 0.7rem 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-soft);
+}
+/* Header sign-in CTA for returning, signed-out visitors. Signed-in users are
+   server-redirected to /analyze before this header renders, so this only ever
+   shows to anonymous traffic. */
+.topbar-signin {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  color: var(--fg-dim);
+  padding: 0.3rem 0.85rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  text-decoration: none;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.topbar-signin:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: var(--bg-soft);
+}
+
+/* Live "online" blip — a green dot with an expanding halo. */
+.status::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background: var(--success);
+  box-shadow: 0 0 0 0 rgba(126, 231, 135, 0.55);
+  animation: blip 2.2s ease-out infinite;
+}
+@keyframes blip {
+  0% {
+    box-shadow: 0 0 0 0 rgba(126, 231, 135, 0.5);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(126, 231, 135, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(126, 231, 135, 0);
+  }
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  padding-top: 3rem;
+}
+
+h1 {
+  font-size: clamp(2rem, 5.5vw, 3.5rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--fg);
+  max-width: 18ch;
+}
+
+.pitch {
+  font-size: 1.0625rem;
+  color: var(--fg-dim);
+  max-width: 62ch;
+}
+
+.waitlist {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  max-width: 520px;
+  margin-top: 0.5rem;
+}
+
+.waitlist input[type="email"] {
+  flex: 1;
+  min-width: 220px;
+  background: var(--bg-soft);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 0.875rem;
+  font-size: 0.95rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.waitlist input[type="email"]::placeholder {
+  color: var(--fg-faint);
+}
+.waitlist input[type="email"]:focus {
+  border-color: var(--accent);
+}
+.waitlist input[type="email"]:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.waitlist button {
+  background: var(--accent);
+  color: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.75rem 1.25rem;
+  font-size: 0.95rem;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.waitlist button:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.waitlist button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 0.875rem;
+  flex-basis: 100%;
+}
+
+.success {
+  color: var(--success);
+  font-size: 1rem;
+  padding: 0.75rem 0;
+}
+
+.fineprint {
+  font-size: 0.8125rem;
+  color: var(--fg-dim);
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 1rem;
+}
+
+.feature {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.25rem 1.25rem 1.5rem;
+  overflow: hidden;
+  transition: border-color 200ms ease, transform 200ms ease,
+    box-shadow 200ms ease;
+}
+/* Monospace corner-bracket detail that lights up on hover — a small
+   "terminal frame" flourish. */
+.feature::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 12px;
+  height: 12px;
+  border-top: 1.5px solid var(--accent);
+  border-right: 1.5px solid var(--accent);
+  border-radius: 0 4px 0 0;
+  opacity: 0;
+  transform: translate(-3px, 3px);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.feature:hover {
+  border-color: var(--accent);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 30px -12px rgba(127, 219, 255, 0.35);
+}
+.feature:hover::after {
+  opacity: 0.7;
+  transform: translate(0, 0);
+}
+.feature h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 0.5rem;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  letter-spacing: 0.01em;
+}
+.feature p {
+  font-size: 0.9375rem;
+  color: var(--fg-dim);
+}
+
+.audience {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1.5rem 1.5rem;
+  border-left: 2px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 8px 8px 0;
+}
+.audience p {
+  font-size: 1rem;
+  color: var(--fg);
+  max-width: 64ch;
+}
+.audience .roadmap-note {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.82rem;
+  color: var(--fg-dim);
+  letter-spacing: 0.01em;
+  padding-top: 0.1rem;
+}
+.audience .roadmap-note::before {
+  content: "→ ";
+  color: var(--accent);
+}
+
+.powered {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 0 0;
+  border-top: 1px solid var(--border);
+}
+.powered-label {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+  color: var(--fg-faint);
+  letter-spacing: 0.02em;
+}
+.powered-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--fg);
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  transition: background 120ms ease;
+}
+.powered-link:hover {
+  background: var(--bg-soft);
+  color: var(--fg);
+}
+.powered-logo {
+  border-radius: 4px;
+  object-fit: contain;
+}
+.powered-name {
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+footer {
+  margin-top: auto;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--fg-dim);
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+footer .sep {
+  opacity: 0.5;
+}
+
+/* Report-history rows (app/(authed)/reports/page.tsx). Hover feedback for
+   the whole-row link; the row layout itself is inline-styled on the page. */
+.report-row {
+  transition: background 120ms ease;
+}
+.report-row:hover {
+  background: var(--bg-soft);
+}
+
+/* ------------------------------------------------------------------------- *
+ * Shared design-system primitives.
+ *
+ * Before this block, every authed surface inline-styled its own card,
+ * button, and monospace section-label. That meant a colour/radius tweak
+ * touched a dozen files and they drifted. These classes are the canonical
+ * shapes; pages should prefer them over bespoke inline styles.
+ * ------------------------------------------------------------------------- */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.4rem 1.5rem;
+}
+.card-tight {
+  padding: 1.1rem 1.2rem;
+}
+
+/* Monospace cyan eyebrow used above every report/account section. */
+.section-label {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.85rem;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+/* Buttons — one shape, three intents. min-height keeps a comfortable 44px
+   tap target on mobile. */
+.btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.6rem;
+  padding: 0.6rem 1.15rem;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  text-decoration: none;
+  border: 1px solid transparent;
+  transition: background 120ms ease, border-color 120ms ease,
+    color 120ms ease, transform 120ms ease, box-shadow 160ms ease;
+}
+/* Sheen — a soft light sweep across the button on hover. */
+.btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    rgba(255, 255, 255, 0.18),
+    transparent
+  );
+  transform: skewX(-18deg);
+  transition: left 520ms ease;
+  pointer-events: none;
+}
+.btn:hover::after {
+  left: 150%;
+}
+.btn:active {
+  transform: translateY(1px);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--bg);
+  box-shadow: 0 6px 22px -8px rgba(127, 219, 255, 0.6);
+}
+.btn-secondary {
+  background: transparent;
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+.btn-secondary:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--fg-dim);
+  border-color: transparent;
+}
+.btn-ghost:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--bg-soft);
+}
+
+/* Verdict pill — gives the classification real visual weight instead of
+   dim coloured text. Colour set inline per-verdict via the --pill-* vars. */
+.verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: capitalize;
+  color: var(--pill-fg, var(--fg));
+  background: var(--pill-bg, var(--bg-soft));
+  border: 1px solid var(--pill-border, var(--border));
+}
+.verdict-pill::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--pill-fg, var(--fg));
+}
+
+@media (max-width: 560px) {
+  .page {
+    padding: 1.5rem 1.25rem 2rem;
+    gap: 3rem;
+  }
+  .hero {
+    padding-top: 1.5rem;
+  }
+  .audience {
+    padding: 1.25rem;
+  }
+}
+
+/* ------------------------------------------------------------------------- *
+ * Motion & interactivity layer (added 2026-06-06 UI revamp).
+ *
+ * Load-reveal: hero + sections rise/fade in on first paint with a small
+ * stagger so the landing feels alive rather than static. Pure CSS — no JS,
+ * no IntersectionObserver, so it can't regress the cached/ISR HTML.
+ * Everything here is disabled under prefers-reduced-motion at the bottom.
+ * ------------------------------------------------------------------------- */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Animated accent underline beneath a highlighted headline keyword. */
+.hl {
+  position: relative;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.hl::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.04em;
+  height: 0.5em;
+  background: linear-gradient(
+    90deg,
+    var(--accent-soft),
+    rgba(127, 219, 255, 0.22)
+  );
+  border-radius: 3px;
+  z-index: -1;
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: hl-grow 700ms cubic-bezier(0.22, 1, 0.36, 1) 350ms forwards;
+}
+@keyframes hl-grow {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Reveal helper — apply to a section/element to have it rise in. The
+   --reveal-delay custom prop staggers siblings. */
+.reveal {
+  opacity: 0;
+  animation: rise-in 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: var(--reveal-delay, 0ms);
+}
+
+/* Landing hero blocks stagger in. */
+.hero > * {
+  opacity: 0;
+  animation: rise-in 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.hero > *:nth-child(1) {
+  animation-delay: 60ms;
+}
+.hero > *:nth-child(2) {
+  animation-delay: 140ms;
+}
+.hero > *:nth-child(3) {
+  animation-delay: 220ms;
+}
+.hero > *:nth-child(4) {
+  animation-delay: 300ms;
+}
+.hero > *:nth-child(5) {
+  animation-delay: 380ms;
+}
+
+.features .feature {
+  opacity: 0;
+  animation: rise-in 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.features .feature:nth-child(1) {
+  animation-delay: 220ms;
+}
+.features .feature:nth-child(2) {
+  animation-delay: 320ms;
+}
+.features .feature:nth-child(3) {
+  animation-delay: 420ms;
+}
+.features .feature:nth-child(4) {
+  animation-delay: 520ms;
+}
+
+/* Pricing tier cards — hover lift + glow. Entrance is intentionally omitted
+   (the /pricing page is force-dynamic and per-visitor) to avoid any flash;
+   the interaction is purely on hover. */
+.tier-card {
+  transition: transform 200ms ease, box-shadow 200ms ease,
+    border-color 200ms ease;
+}
+.tier-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 12px 36px -16px rgba(127, 219, 255, 0.45);
+}
+
+/* Respect the user's OS-level reduced-motion preference: drop every
+   non-essential animation/transition and reveal content immediately. A
+   hard accessibility requirement, not a nicety. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  body::after {
+    animation: none !important;
+  }
+  .hero > *,
+  .features .feature,
+  .reveal,
+  .hl::after {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Print / "Download report (PDF)" stylesheet.
+   The report page's PDF button reveals the collapsed report then calls
+   window.print(); the user picks "Save as PDF". We strip site chrome and
+   interactive controls, force the collapsed report section open, and keep
+   verdict-pill colours so the printed page reads like a clean report.
+   -------------------------------------------------------------------------- */
+@media print {
+  /* Hide site chrome + anything explicitly marked non-printable (buttons,
+     toggles, the PDF button itself). */
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+
+  /* The collapsed remainder of the report must appear in the PDF even if the
+     user never clicked "Read full report" (inline display:none is overridden). */
+  .report-rest {
+    display: block !important;
+  }
+
+  /* Light, ink-friendly surfaces; keep accent colours exact (verdict pill). */
+  :root {
+    color-scheme: light;
+  }
+  html,
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .page {
+    padding: 0 !important;
+    gap: 1.25rem !important;
+    max-width: 100% !important;
+  }
+  .card {
+    background: #fff !important;
+    border: 1px solid #ccc !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .verdict-pill {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  a {
+    color: #111 !important;
+    text-decoration: none !important;
+  }
+}
