@@ -11,7 +11,7 @@ Design constraints (all load-bearing):
 
 * **Read-only.** Tools observe the sample; none execute it, write files, or
   reach the network. Dynamic detonation is Pro-tier,
-  deferred — see ``project_analysis_roadmap`` memory.
+  deferred — see ``PROGRESS.md``.
 * **Bounded.** ``MAX_TOOL_ITERATIONS`` caps tool-call rounds per investigation,
   so a looping or adversarial model cannot farm unbounded LLM/tool spend on one
   upload (cost-as-DoS defense, same posture as ``analyze_chain._extraction_is_empty``).

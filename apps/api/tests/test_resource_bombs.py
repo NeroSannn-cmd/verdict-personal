@@ -21,13 +21,13 @@ OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 def test_long_dotted_or_dashed_text_extracts_quickly(unit: str) -> None:
     text = "http://" + unit * 20_000 + "1"
     start = time.perf_counter()
-    ioc_extract.extract_from_alert({"data": text})
+    ioc_extract.extract_from_analysis(text=text)
     assert time.perf_counter() - start < 3.0
 
 
 def test_ordinary_and_deep_domains_still_extract() -> None:
-    bundle = ioc_extract.extract_from_alert(
-        {"data": "beacon to c2.example.com and a.b.c.d.e.f.example.net today"}
+    bundle = ioc_extract.extract_from_analysis(
+        text="beacon to c2.example.com and a.b.c.d.e.f.example.net today"
     )
     assert {"c2.example.com", "a.b.c.d.e.f.example.net"} <= set(bundle.domains)
 

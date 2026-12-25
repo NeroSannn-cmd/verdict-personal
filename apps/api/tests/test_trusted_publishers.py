@@ -14,7 +14,6 @@ from verdict_api.enrichment import trusted_publishers
 from verdict_api.enrichment.trusted_publishers import (
     TrustedPublisher,
     is_trusted_publisher,
-    prevalence_lookup,
 )
 
 # A syntactically-valid-but-not-real SHA-256 thumbprint (64 hex chars). Used to
@@ -92,10 +91,3 @@ def test_seed_is_empty_or_only_real_entries() -> None:
         "audited cert thumbprint with provenance in `note` — never fabricated. "
         "If you intentionally seeded a verified entry, update this assertion."
     )
-
-
-def test_prevalence_hook_is_noop_and_never_raises() -> None:
-    # The stretch hook is a documented no-op today: always None, never raises.
-    assert prevalence_lookup(_FAKE_TP) is None
-    assert prevalence_lookup(None) is None
-    assert prevalence_lookup("") is None

@@ -4,7 +4,7 @@ Why we hand-roll this instead of pulling in ``python-magic`` (which wraps
 ``libmagic``):
 
 1. **No system-library dependency.** ``libmagic`` is a pain to ship on Alpine
-   (Fly's default), and the wheels for Windows lag behind the source. We only
+   (a common slim base image), and the wheels for Windows lag behind the source. We only
    need to distinguish ~8 types reliably — the long tail of libmagic's
    detections is overkill.
 

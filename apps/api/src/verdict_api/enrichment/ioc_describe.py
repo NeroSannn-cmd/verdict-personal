@@ -13,7 +13,7 @@ with no LLM call, built from four signal sources in priority order:
    rare *bare* ``foo.so`` that is genuinely ambiguous with a Somali domain and
    survives the IOC-extraction filter, plus any artifact name that legitimately
    reaches the IOC soup.
-2. **CTI feed context** — if the value matched the local CTI feed, fold the
+2. **CTI context** (unused while no feed is checked): fold a curated hit's
    malware family / attack type / tags into the descriptor so the indicator is
    explained by *threat* context ("IPv4 address — CTI-linked to Emotet C2").
 3. **Self-evaluated context** — the same per-IOC context the triage layer

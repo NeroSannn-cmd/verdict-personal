@@ -6,22 +6,14 @@ analysis extractors have run:
   1. Triage  — Haiku 4.5 classifies the sample (likely_malicious / suspicious
                / clean / unknown). Cheap, always-on (unless extractors found
                nothing at all).
-  2. Enrich  — Haiku 4.5 narrates the IOC / CTI-hit context, but only if
+  2. Enrich  — Haiku 4.5 narrates the IOC and reputation context, but only if
                triage said the sample looks malicious/suspicious AND there
                are signals worth enriching.
-  3. Report  — Sonnet writes the long-form markdown report, but only if the
-               sample is likely_malicious. Suspicious doesn't justify a
-               Sonnet call yet — Pro-tier unit economics depend on the
-               long-form call firing for a minority of samples.
-
-Why Haiku for triage (not Flash, as the business plan calls for): the Gemini
-SDK isn't in the codebase today and Haiku triage is already cheap enough
-(~$0.0003/call) that the Pro-tier $49/mo budget holds. Flash slot reopens
-when Pro volume justifies a second vendor relationship. See the 2026-05-17
-handoff doc under ``docs/handoff/`` for the full rationale.
+  3. Report  — Sonnet writes the long-form markdown report, only for a sample
+               that is likely_malicious or suspicious.
 
 Security: every attacker-shaped field (filename, content_type, PE imports,
-strings, IOC values, CTI tags, YARA rule meta) is wrapped in
+strings, IOC values, reputation labels, YARA rule meta) is wrapped in
 ``<untrusted>...</untrusted>`` via ``_prompt_safety.wrap_untrusted``. The
 system prompts include ``UNTRUSTED_TAG_CONTRACT`` so the model is told to
 treat anything inside those tags as evidence, not instructions.
@@ -107,12 +99,12 @@ _SONNET_TIMEOUT_SECS = 40.0
 # A human security analyst doesn't reason that way. They establish:
 #   1. What is this file's natural file type and does it have any
 #      execution-capable structure (macros, embedded JS, /Launch actions)?
-#   2. Are any of the extracted IOCs in the threat-intel feed? Zero hits
-#      on a large feed is strong evidence of innocuousness, not nothing.
+#   2. Does anything known about the extracted IOCs point at them? A missing
+#      feed or lookup result says nothing either way.
 #   3. Does the surrounding text context suggest the IOCs are contact
 #      information (their normal home in a business doc) or operational
 #      malware indicators (C2, beacon, exfil shape)?
-#   4. Is there ANY YARA hit? Without YARA + without CTI + without
+#   4. Is there ANY YARA hit? Without YARA + without
 #      execution-capable structure, "suspicious" is overcalling.
 #
 # This rewrite encodes those rules explicitly + provides base rates for
@@ -501,9 +493,8 @@ def _file_hash_known_bad(result: AnalysisResult) -> bool:
     Contract (P0 #1, 2026-06-26 — SteamSetup.exe FP fix):
       "Known bad" is GROUND TRUTH about THIS EXACT FILE and so must come only
       from a CURATED, first-party-grade source. Two branches qualify:
-        (a) a ``cti_hit`` whose value matches the file's own md5/sha1/sha256 —
-            the curated CTI feed (the route merges any self-hash CTI hit
-            into ``cti_hits``); and
+        (a) a ``cti_hit`` whose value matches the file's own md5/sha1/sha256
+            (nothing fills ``cti_hits`` while no curated feed is checked); and
         (b) an ``ioc_reputation`` hash entry that BOTH ``malicious`` AND carries
             ``source_trust == "curated"``.
       A community/OSINT reputation hit on the file's OWN hash (``source_trust !=
@@ -1185,7 +1176,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
 
     # Render IOCs with context tags so the model sees, per-value:
     #   analyst@example.com[contact]   — strip from suspicion score (rule 2)
-    #   45.33.32.156[malware]      — high-weight signal (rule 3)
+    #   203.0.113.56[malware]      — high-weight signal (rule 3)
     #   8.8.8.8[neutral]           — defer to other evidence
     iocs_block = wrap_untrusted(
         f"ipv4={_format_iocs_with_context(iocs.ipv4, ioc_contexts, 10)} "
@@ -1720,7 +1711,7 @@ async def run_analyze_chain(
         # mid-sentence — the exact bug we fixed by raising _SONNET_MAX_TOKENS +
         # mandating structural completeness. Surface it as a WARNING with the
         # sha so a regression is caught in logs/metrics instead of silently
-        # shipping a half-report to a paying analyst.
+        # shipping a half-report.
         if getattr(report_resp, "stop_reason", None) == "max_tokens":
             logger.warning(
                 "analyze_chain: report TRUNCATED at token cap "

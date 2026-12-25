@@ -2,7 +2,6 @@
 
 ``extract_from_analysis`` turns analyzer outputs (strings, PE imports, PDF
 names, Office external relationships) into an ``IocBundle``.
-``extract_from_alert`` does the same for arbitrary nested data.
 
 Design contract:
 - **Never raises.** Input is attacker-derived; garbage returns an empty bundle.
@@ -59,12 +58,10 @@ _RE_EMAIL = re.compile(
     r"\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b"
 )
 
-# Private / loopback / link-local — dropped at IP extraction time. Same set
-# the alerts route shipped previously.
+# Private / loopback / link-local: dropped at IP extraction time.
 _PRIVATE_IPV4_PREFIXES = ("0.", "127.", "10.", "192.168.")
 _PRIVATE_IPV4_172 = tuple(f"172.{i}." for i in range(16, 32))
-# IPv6 noise — loopback / unspecified / link-local. Light filter; the CTI
-# feed has no IPv6 enrichment anyway so this is mostly cosmetic.
+# IPv6 noise: loopback / unspecified / link-local. A light filter.
 _PRIVATE_IPV6_PREFIXES = ("::1", "::", "fe80:", "fc00:", "fd")
 
 # 2026-05-21 (analysis hardening — layer 1):
@@ -105,16 +102,8 @@ def _is_network_or_broadcast_ipv4(ip: str) -> bool:
         return True
 
 
-# Domain noise — internal Wazuh hostnames + localhost. Matches what the
-# alerts route filtered. Lowercased compare on the right side.
-_DOMAIN_NOISE = frozenset(
-    {
-        "wazuh.manager",
-        "wazuh.indexer",
-        "wazuh.dashboard",
-        "localhost.localdomain",
-    }
-)
+# Domain noise that is never an indicator.
+_DOMAIN_NOISE = frozenset({"localhost.localdomain"})
 
 # 2026-05-21 (analysis hardening — layer 1):
 # Common-abuse TLD set. We use this to gate single-character-first-label
@@ -132,7 +121,7 @@ _DOMAIN_NOISE = frozenset(
 # TLD is text noise. In the bulk of real malware, the first label is
 # longer (`evil-c2`, `update-server`, etc.) OR the TLD is in the abuse
 # set. We accept missing the long-tail attacker who picks `ab.fa`
-# specifically to evade this filter — the CTI feed catches them.
+# specifically to evade this filter.
 #
 # Surfaced 2026-05-21 by the verdict-technical-deck.pdf false-positive
 # (`yz.fa` extracted from PDF text fragment). See CHANGELOG.
@@ -178,7 +167,7 @@ def _is_likely_noise_domain(domain: str) -> bool:
 # Rightmost-label denylist — the regex pattern `host.tld` happily matches
 # filenames like `simbox.log` or `payload.exe`. The TLD-ish set covers common
 # file extensions (logs, archives, binaries, configs, source files) that have
-# appeared as false-positive "domains" in Wazuh-forwarded syslog blobs.
+# appeared as false-positive "domains" in syslog text.
 _DOMAIN_FILE_EXTENSIONS = frozenset(
     {
         "log", "txt", "csv", "json", "xml", "yml", "yaml", "toml", "ini",
@@ -204,9 +193,6 @@ _CAP_HASH = 64
 _CAP_DOMAIN = 128
 _CAP_EMAIL = 32
 
-# Bound for nested data passed to ``extract_from_alert``.
-_MAX_BLOB_BYTES = 4 * 1024 * 1024
-
 # XML namespace names found in every Office document. They are identifiers,
 # not addresses, and only their owners can serve them.
 _NAMESPACE_PREFIXES = (
@@ -230,47 +216,6 @@ def _is_private_ipv4(ip: str) -> bool:
 def _is_noise_ipv6(ip: str) -> bool:
     low = ip.lower()
     return any(low.startswith(p) for p in _PRIVATE_IPV6_PREFIXES)
-
-
-def _flatten(payload: Any) -> str:
-    """Walk an arbitrary JSON-like payload to a flat space-joined string for
-    regex scanning. Bounded by _MAX_BLOB_BYTES to defend the regex engine
-    against pathological 25 MB JSON blobs."""
-    parts: list[str] = []
-    budget = _MAX_BLOB_BYTES
-
-    def walk(node: Any) -> None:
-        nonlocal budget
-        if budget <= 0:
-            return
-        if isinstance(node, str):
-            # +1 for the space separator that join() will add.
-            n = len(node) + 1
-            if n > budget:
-                parts.append(node[:budget])
-                budget = 0
-                return
-            parts.append(node)
-            budget -= n
-        elif isinstance(node, dict):
-            for v in node.values():
-                if budget <= 0:
-                    return
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                if budget <= 0:
-                    return
-                walk(v)
-        # else: int/float/bool/None — not a string, can't carry an IOC.
-
-    try:
-        walk(payload)
-    except Exception as e:  # noqa: BLE001
-        # Pathological input (recursive structure, custom __iter__). Don't
-        # crash the request — return what we have.
-        logger.debug("ioc_extract.flatten: %s", e.__class__.__name__)
-    return " ".join(parts)
 
 
 def _domain_candidates(blob: str) -> set[str]:
@@ -419,17 +364,6 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         hashes=hashes,
         emails=emails,
     )
-
-
-# --------------------------------------------------------------------------- #
-# Public surface — nested data                                                #
-# --------------------------------------------------------------------------- #
-
-
-def extract_from_alert(payload: Any) -> IocBundle:
-    """IOCs from any nested dict, list or string."""
-    blob = _flatten(payload)
-    return _bundle_from_blob(blob)
 
 
 # --------------------------------------------------------------------------- #
@@ -641,7 +575,6 @@ def classify_ioc_contexts(
 
 __all__ = [
     "IocBundle",  # re-export for convenience
-    "extract_from_alert",
     "extract_from_analysis",
     "classify_ioc_contexts",
 ]

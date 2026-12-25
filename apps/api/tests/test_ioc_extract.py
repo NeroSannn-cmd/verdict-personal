@@ -1,7 +1,6 @@
 """Tests for enrichment/ioc_extract.py.
 
-Two surfaces to exercise:
-- ``extract_from_alert(payload)`` — Wazuh-style JSON in, ``IocBundle`` out
+Surfaces to exercise:
 - ``extract_from_analysis(...)`` — analyser outputs in, ``IocBundle`` out
 """
 
@@ -13,8 +12,6 @@ from verdict_api.enrichment.ioc_extract import (
     _CAP_HASH,
     _CAP_IPV4,
     _CAP_URL,
-    _MAX_BLOB_BYTES,
-    extract_from_alert,
     extract_from_analysis,
 )
 from verdict_api.schemas.analysis import (
@@ -25,12 +22,18 @@ from verdict_api.schemas.analysis import (
     StringHit,
 )
 
+
+def _extract(payload: object) -> IocBundle:
+    """Run extraction over the text of a test payload."""
+    return extract_from_analysis(text=str(payload))
+
+
 # --------------------------------------------------------------------------- #
-# Alert pipeline — parity + correctness                                       #
+# Filters, caps and normalisation                                              #
 # --------------------------------------------------------------------------- #
 
 
-def test_alert_pipeline_basic_shapes():
+def test_basic_shapes():
     payload = {
         "rule": {"description": "Suspicious connection"},
         "data": {
@@ -41,7 +44,7 @@ def test_alert_pipeline_basic_shapes():
         },
         "full_log": "GET https://evil.example.com/payload.exe from 203.0.113.42",
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "203.0.113.42" in b.ipv4
     assert any(u.startswith("https://evil.example.com/") for u in b.urls)
     assert "d41d8cd98f00b204e9800998ecf8427e" in b.hashes
@@ -63,7 +66,7 @@ def test_private_ipv4_dropped():
             "203.0.113.7",   # public — keep
         ]
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     private = {"10.0.0.5", "192.168.1.100", "172.16.0.1", "172.31.255.254", "127.0.0.1", "0.0.0.0"}
     assert not (private & set(b.ipv4))
     assert "8.8.8.8" in b.ipv4
@@ -71,21 +74,14 @@ def test_private_ipv4_dropped():
 
 
 def test_domain_noise_filter():
-    """Internal Wazuh hostnames must NOT make it into the bundle."""
-    payload = {
-        "blob": "talking to wazuh.manager and wazuh.indexer about evil.example.com"
-    }
-    b = extract_from_alert(payload)
-    assert "wazuh.manager" not in b.domains
-    assert "wazuh.indexer" not in b.domains
-    assert "evil.example.com" in b.domains
+    b = _extract("talking to localhost.localdomain about evil.example.com")
+    assert b.domains == ["evil.example.com"]
 
 
 def test_domain_filename_filter():
     """Filenames matching `name.ext` shape must NOT be extracted as domains.
 
-    The Wazuh-forwarded syslog blob in the testbed surfaced `simbox.log` in
-    the Discord IOC list (2026-05-17). The domain regex `host.tld` matches
+    The domain regex `host.tld` matches
     any `name.ext`; filter on a rightmost-label denylist of common file
     extensions.
     """
@@ -96,7 +92,7 @@ def test_domain_filename_filter():
             "also reached evil.example.com and api.attacker.io"
         )
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     # File-extension FPs must be filtered:
     for fp in ("simbox.log", "payload.exe", "system.dll", "server.conf",
                "backup.tar.gz", "screenshot.png"):
@@ -111,7 +107,7 @@ def test_hashes_lowercased():
     payload = {
         "md5_upper": "D41D8CD98F00B204E9800998ECF8427E",
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "d41d8cd98f00b204e9800998ecf8427e" in b.hashes
     assert "D41D8CD98F00B204E9800998ECF8427E" not in b.hashes
 
@@ -120,48 +116,48 @@ def test_ipv4_cap():
     """An alert with 100 IPs is capped at the IPV4 limit."""
     ips = [f"203.0.113.{i}" for i in range(1, 101)]
     payload = {"ips": ips}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert len(b.ipv4) <= _CAP_IPV4
 
 
 def test_url_cap():
     urls = [f"https://example{i}.com/path" for i in range(40)]
     payload = {"urls": urls}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert len(b.urls) <= _CAP_URL
 
 
 def test_hash_cap():
     hashes = [f"{i:032x}" for i in range(40)]  # 40 distinct md5-shaped hex
     payload = {"hashes": hashes}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert len(b.hashes) <= _CAP_HASH
 
 
 def test_domain_cap():
     doms = [f"sub{i}.example.com" for i in range(100)]
     payload = {"domains": doms}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert len(b.domains) <= _CAP_DOMAIN
 
 
 def test_email_extracted_and_lowercased():
     payload = {"msg": "phish from Attacker@Example.COM landed in inbox"}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "attacker@example.com" in b.emails
 
 
 def test_email_cap():
     emails = [f"user{i}@example.com" for i in range(40)]
     payload = {"emails": emails}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert len(b.emails) <= _CAP_EMAIL
 
 
 def test_ipv6_extracted():
     """Loose IPv6 form picked up; loopback skipped."""
     payload = {"v6": "2001:db8::1 talking to ::1"}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     # 2001:db8::1 — public ipv6 doc-prefix, must be present.
     assert any("2001:db8" in v for v in b.ipv6)
     # ::1 — loopback, must be filtered.
@@ -170,7 +166,7 @@ def test_ipv6_extracted():
 
 def test_returns_iocbundle():
     """Public surface returns Pydantic ``IocBundle``, not a dict."""
-    b = extract_from_alert({"x": "8.8.8.8"})
+    b = _extract({"x": "8.8.8.8"})
     assert isinstance(b, IocBundle)
 
 
@@ -180,54 +176,10 @@ def test_returns_iocbundle():
 
 
 def test_empty_payload():
-    assert extract_from_alert({}) == IocBundle()
-    assert extract_from_alert([]) == IocBundle()
-    assert extract_from_alert(None) == IocBundle()
-    assert extract_from_alert("") == IocBundle()
-
-
-def test_garbage_payload_never_raises():
-    """Non-JSON-like types must not blow up the walker."""
-    weird_inputs = [
-        12345,
-        3.14,
-        True,
-        b"\x00\x01\x02",
-        object(),
-        {"k": object()},
-        [object(), {"x": [object()]}],
-    ]
-    for inp in weird_inputs:
-        b = extract_from_alert(inp)
-        assert isinstance(b, IocBundle)
-
-
-def test_deeply_nested_payload():
-    """Pathological-but-not-malicious nesting still terminates."""
-    payload: dict = {"k": "leaf 8.8.8.8"}
-    for _ in range(200):
-        payload = {"k": payload}
-    b = extract_from_alert(payload)
-    # We just need it to return without raising; whether the leaf survives the
-    # blob-budget walk depends on the depth, so don't over-assert.
-    assert isinstance(b, IocBundle)
-
-
-def test_blob_budget_short_circuits():
-    """A 10 MB string in a single field doesn't drag the regex engine past
-    the blob budget."""
-    huge = "x" * (_MAX_BLOB_BYTES * 2)
-    payload = {"blob": huge + " 8.8.8.8"}  # IOC past the budget — should be dropped
-    b = extract_from_alert(payload)
-    # The IOC is past the budget, so it shouldn't appear.
-    assert "8.8.8.8" not in b.ipv4
-    # And we shouldn't have blown up.
-    assert isinstance(b, IocBundle)
-
-
-# --------------------------------------------------------------------------- #
-# Legacy dict adapter — keeps the alerts route response shape stable          #
-# --------------------------------------------------------------------------- #
+    assert _extract({}) == IocBundle()
+    assert _extract([]) == IocBundle()
+    assert _extract(None) == IocBundle()
+    assert _extract("") == IocBundle()
 
 
 # --------------------------------------------------------------------------- #
@@ -349,7 +301,7 @@ def test_network_ipv4_dropped_in_full_pipeline():
             "Subnet 10.20.0.0/16 broadcasts to 10.20.0.255."
         )
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "147.0.0.42" in b.ipv4
     assert "147.0.0.0" not in b.ipv4
     assert "1.0.0.0" not in b.ipv4
@@ -386,7 +338,7 @@ def test_noise_domain_dropped_in_full_pipeline():
             "labels. Real domain example.com and evil-c2.io are kept."
         )
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "example.com" in b.domains
     assert "evil-c2.io" in b.domains
     assert "yz.fa" not in b.domains
@@ -572,7 +524,7 @@ def test_pptx_zip_part_names_not_domains():
     `7if.qj` has a real IANA TLD as its rightmost label, so all are dropped.
     """
     blob = " ".join(_PPTX_ZIP_PART_NOISE)
-    b = extract_from_alert({"strings": _PPTX_ZIP_PART_NOISE})
+    b = _extract({"strings": _PPTX_ZIP_PART_NOISE})
     assert b.domains == [], f"ZIP-part noise leaked as domains: {b.domains}"
     # And via the analyse pipeline (the path the screenshot came from):
     hits = [StringHit(encoding="ascii", value=v, offset=i)
@@ -585,7 +537,7 @@ def test_pptx_zip_part_names_not_domains():
 def test_invalid_tld_dropped():
     """A `host.tld` shape with a non-IANA rightmost label is not a domain."""
     payload = {"text": "foo.invalidtld bar.notatld baz.zzqq host.localdomain"}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert b.domains == []
 
 
@@ -599,7 +551,7 @@ def test_real_tlds_still_pass():
             "пример.xn--p1ai"
         )
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     for d in ("evil-c2.com", "mail.google.com", "update.attacker.xyz",
               "host.io", "phish.app", "dev.example.ai", "a.co", "bad.ru"):
         assert d in b.domains, f"real domain {d} was dropped"
@@ -615,7 +567,7 @@ def test_real_domain_glued_to_zip_signature_recovered():
     in the blob still extracts cleanly.
     """
     payload = {"text": "junkPK evil.comPK and separately evil.com here"}
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     assert "evil.com" in b.domains
     assert "evil.compk" not in b.domains
 
@@ -632,7 +584,7 @@ def test_shared_library_so_not_domains():
         "also libpthread.so.0, libm.so, libcrypto.so, /usr/lib/libfoo.dylib, "
         "and the kernel module nf_tables.ko"
     )
-    b = extract_from_alert({"blob": blob})
+    b = _extract({"blob": blob})
     for lib in (
         "libc.so",
         "libc.so.6",
@@ -677,7 +629,7 @@ def test_real_ccTLD_domains_survive_os_artifact_filter():
             "and a bare host google.so"
         )
     }
-    b = extract_from_alert(payload)
+    b = _extract(payload)
     for d in (
         "evil.example.com",
         "shop.example.pl",

@@ -27,7 +27,7 @@ fixing). Instead we discriminate on two narrow, conservative signals:
 
 Both signals only ever REMOVE a candidate from the network-IOC soup or LABEL a
 known-benign artifact. An attacker who literally names C2 infrastructure
-``libc.so`` still gets caught by the CTI feed and the LLM narrative — we accept
+``libc.so`` can still be caught by the LLM narrative. We accept
 that long-tail to kill the common, real false positive (a Linux ELF that names
 ``libc.so.6`` in its strings is not contacting a Somali domain).
 """

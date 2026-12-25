@@ -21,10 +21,11 @@ analyse pipelines, which share this regex set.
 Maintenance
 ===========
 This is a static snapshot (no runtime network fetch — deterministic on the
-Fly deploy, no import-time I/O, no supply-chain surface). The TLD registry
+deployment step, no import-time I/O, no supply-chain surface). The TLD registry
 changes slowly (new gTLD delegations ~monthly). A stale snapshot can only
 cause a rare FALSE NEGATIVE (missing a brand-new gTLD domain), never a
-false positive; the CTI feed still catches hash/IP indicators regardless.
+false positive. Nothing else would list such a domain, so refresh the snapshot
+when new TLDs matter.
 Refresh by re-running the fetch in CHANGELOG entry for 2026060200 and
 regenerating this file. Contains punycode (`xn--`) IDN TLDs as-is.
 """

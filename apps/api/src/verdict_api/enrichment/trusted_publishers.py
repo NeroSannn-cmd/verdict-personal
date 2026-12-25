@@ -144,33 +144,3 @@ def is_trusted_publisher(thumbprint_sha256: str | None) -> tuple[bool, str | Non
 def entry_count() -> int:
     """Number of curated trusted publishers — for tests / ops visibility."""
     return len(_TRUSTED)
-
-
-# --------------------------------------------------------------------------- #
-# P1 #7 (stretch) — prevalence / known-good feed hook (NO-OP stub, no network).
-# --------------------------------------------------------------------------- #
-
-
-def prevalence_lookup(thumbprint_sha256: str | None) -> dict[str, object] | None:
-    """Documented no-op hook where a prevalence / known-good feed plugs in later.
-
-    Intent: a future build can wire a *first-party* prevalence feed (how widely
-    seen / how long established this signing cert is — e.g. an internal mirror of
-    a known-good corpus, or a self-hosted prevalence index) behind this single
-    seam, so the verdict layer can weight a verified-but-not-allowlisted
-    publisher by reputation instead of a hard allow/deny.
-
-    Contract for any future implementation:
-      * NO outbound network call and NO new dependency from THIS module — the
-        analyzer hot path must stay offline + deterministic. A real feed lives
-        behind its own enrichment module + explicit feature flag + timeout, the
-        same posture as ``enrichment.reputation``; this hook only forwards.
-      * Pure / side-effect-free and MUST NOT raise — return ``None`` on any
-        miss so callers can treat "no prevalence data" uniformly.
-
-    Today it is a deliberate no-op: always returns ``None`` ("no prevalence data
-    on file"), which the caller must read as absence-of-data, never as a trust
-    or distrust signal. It exists so the call site + tests are in place before a
-    real feed lands.
-    """
-    return None

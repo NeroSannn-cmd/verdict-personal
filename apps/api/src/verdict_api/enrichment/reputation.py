@@ -4,8 +4,8 @@ Extracted IOCs (IPs, domains, URLs, file hashes) are looked up against free-tier
 community reputation feeds and the verdicts are folded into the report. This is
 the second outbound-HTTP primitive in ``enrichment/`` after :mod:`osv` — and the
 first that egresses **sample-derived** values (an IP/domain/URL/hash pulled from
-the user's upload) rather than only a public CVE id. That egress is disclosed in
-the privacy policy + ToS; this module is the code side of that contract.
+the user's upload) rather than only a public CVE id. It is off by default; turning
+on ``ANALYZE_REPUTATION_ENABLED`` is the consent to that egress.
 
 Sources (all free, all key-gated; a source with no key skips silently):
 

@@ -355,11 +355,11 @@ async def analyze(
 
     # 4b-rep. External IOC reputation enrichment (AbuseIPDB / OTX / abuse.ch).
     # Flag-gated (ANALYZE_REPUTATION_ENABLED, default off) and skips silently
-    # when no key is configured. Egresses extracted IOC values to third-party
-    # feeds — disclosed in the privacy policy / ToS. Fail-open: any error
+    # when no key is configured. When on, it sends extracted IOC values to
+    # third-party services. Fail-open: any error
     # degrades to an empty list, never 500s a scan. Advisory only — the
     # verdict is never driven solely by a reputation hit; it feeds the LLM
-    # triage context alongside CTI.
+    # triage context.
     try:
         ioc_reputation = await enrich_reputation(static["intel_iocs"])
         # The exact IOC values that were queried (gated + budget-capped). Lets

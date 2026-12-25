@@ -281,13 +281,13 @@ def _probe(monkeypatch: pytest.MonkeyPatch, fn) -> None:
 
 def test_dispatch_wraps_output(monkeypatch: pytest.MonkeyPatch):
     async def _fake_lookup(d):
-        return "45.33.32.156 is a known C2"
+        return "203.0.113.56 is a known C2"
 
     _probe(monkeypatch, _fake_lookup)
     out = asyncio.run(
         inv.dispatch_tool(
             "probe",
-            {"indicator": "45.33.32.156", "indicator_type": "ipv4"},
+            {"indicator": "203.0.113.56", "indicator_type": "ipv4"},
             _ctx(),
         )
     )
@@ -369,7 +369,7 @@ def test_investigation_single_tool_round(monkeypatch: pytest.MonkeyPatch):
 
     async def _fake_lookup(d):
         lookups.append(d)
-        return "45.33.32.156 is a known C2"
+        return "203.0.113.56 is a known C2"
 
     _probe(monkeypatch, _fake_lookup)
     client = _FakeClient(
@@ -379,7 +379,7 @@ def test_investigation_single_tool_round(monkeypatch: pytest.MonkeyPatch):
                     _tool_use_block(
                         "t1",
                         "probe",
-                        {"indicator": "45.33.32.156", "indicator_type": "ipv4"},
+                        {"indicator": "203.0.113.56", "indicator_type": "ipv4"},
                     )
                 ]
             ),
@@ -392,7 +392,7 @@ def test_investigation_single_tool_round(monkeypatch: pytest.MonkeyPatch):
         )
     )
     assert outcome.tool_calls == 1
-    assert lookups == [{"indicator": "45.33.32.156", "indicator_type": "ipv4"}]
+    assert lookups == [{"indicator": "203.0.113.56", "indicator_type": "ipv4"}]
     assert "C2" in (outcome.findings or "")
     # 2 model turns: the tool round + the conclusion.
     assert len(client.messages.calls) == 2

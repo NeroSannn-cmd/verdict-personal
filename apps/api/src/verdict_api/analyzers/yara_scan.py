@@ -68,7 +68,7 @@ class _RuleSet:
             cls._load_error = f"yara: import failed ({e.__class__.__name__})"
             logger.info(
                 "YARA scanning DISABLED — yara-python not installed. "
-                "Install yara-python in the deploy image to enable."
+                "Install it with: uv sync --extra yara"
             )
             return None, cls._load_error
 
