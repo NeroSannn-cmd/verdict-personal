@@ -1,9 +1,10 @@
 /*
- * verdict_downloader.yar — kept apart from verdict_starter.yar.
+ * verdict_downloader.yar — the download cradle of PowerShell_DownloadString.
  *
- * Each rule file is scanned with its own time limit. This rule's
- * invoke-webrequest pattern can use all of it on padded input, and would
- * then take the hits of every rule scanned with it.
+ * The rule has two patterns, kept in two files under one name; a hit from
+ * either is reported once. Each file is scanned with its own time limit, and
+ * the invoke-webrequest pattern (verdict_downloader_webrequest.yar) can use
+ * all of it on padded input, which must not take this pattern's hit with it.
  */
 
 rule PowerShell_DownloadString
@@ -18,7 +19,6 @@ rule PowerShell_DownloadString
 
     strings:
         $ps_dl_iex = /\(\s*new-object\s+(system\.)?net\.webclient\s*\)\.downloadstring\s*\(/ ascii nocase wide
-        $ps_dl_invoke = /invoke-webrequest\s+.*\s+-(outfile|usebasicparsing)/ ascii nocase wide
 
     condition:
         any of them

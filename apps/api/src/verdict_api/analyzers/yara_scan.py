@@ -145,8 +145,14 @@ def scan(data: bytes) -> tuple[list[YaraHit], list[str]]:
             errors.append(f"yara.match: {e.__class__.__name__}")
 
     hits: list[YaraHit] = []
-    for m in matches[:_MAX_HITS]:
+    seen: set[str] = set()
+    for m in matches:
+        if len(hits) >= _MAX_HITS:
+            break
         try:
+            # A rule split over two files (see verdict_downloader.yar) is one finding.
+            if str(m.rule) in seen:
+                continue
             # Stringify meta values — YARA returns int / bytes / str depending
             # on the rule. Pydantic field wants str:str. Bound each value to
             # 256 chars to defend a `meta: description = "<huge string>"` rule
@@ -161,6 +167,7 @@ def scan(data: bytes) -> tuple[list[YaraHit], list[str]]:
                     meta=meta,
                 )
             )
+            seen.add(str(m.rule))
         except Exception as e:  # noqa: BLE001
             # One malformed match shouldn't drop the whole response — skip it.
             logger.debug("yara hit shape error: %s", e)
