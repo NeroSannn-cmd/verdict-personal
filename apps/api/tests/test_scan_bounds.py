@@ -132,3 +132,22 @@ def test_utf16_strings_need_little_memory(size: int) -> None:
 def test_the_real_window_edge_yields_no_half_address(before: int) -> None:
     text = "/" * (256 * 1024 - before) + "203.0.113.55" + "/" * 5000
     assert extract_from_analysis(text=text).ipv4 == ["203.0.113.55"]
+
+
+@pytest.mark.parametrize("size", [MiB, 4 * MiB])
+def test_a_huge_email_shaped_run_needs_little_memory(size: int) -> None:
+    # "xx@" makes the first window's match end exactly at the window edge.
+    text = "xx@" + "aa." * (size // 3) + "com"
+    tracemalloc.start()
+    try:
+        extract_from_analysis(text=text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * size + 8 * MiB
+
+
+@pytest.mark.parametrize("labels", [1, 40, 120])
+def test_an_email_with_many_labels_is_read_whole(labels: int) -> None:
+    address = "someone@" + "a." * labels + "example.com"
+    assert extract_from_analysis(text=f" {address} ").emails == [address]

@@ -74,9 +74,11 @@ _DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0
 _LONG_TOKEN, _TOKEN_END, _MAX_DOMAIN = 512, 256, 253
 _RE_DOTTED_TOKEN = re.compile(r"[\w.\-]+")
 # Email — strict enough to avoid matching `co@host` in a log line. Local part
-# must have at least one char, TLD at least 2 chars.
+# must have at least one char, TLD at least 2 chars. A domain name has at most
+# 127 labels; unbounded repetition keeps state for every label, gigabytes of it.
 _RE_EMAIL = re.compile(
-    r"\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}\b"
+    r"\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,126}"
+    r"[A-Za-z]{2,24}\b"
 )
 
 # Private / loopback / link-local: dropped at IP extraction time.
