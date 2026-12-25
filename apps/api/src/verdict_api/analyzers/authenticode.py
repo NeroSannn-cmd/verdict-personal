@@ -116,7 +116,7 @@ class VerificationResult:
             module docstring for the exact guarantee.
         status: A short machine/human reason. One of:
             "verified", "unsigned", "parse-error", "digest-mismatch",
-            "chain-untrusted", "unsupported".
+            "chain-untrusted", "unsupported", "malformed-layout".
         chain_trusted: True ONLY when ``verified`` is True AND the leaf cert's
             issuance path validates up to a vendored public code-signing root CA
             (see :mod:`verdict_api.analyzers.cert_chain`). This is the GENERAL
@@ -213,6 +213,38 @@ def _pkcs7_der_from_pe(pe: Any, data: bytes) -> tuple[bool, bytes | None]:
 
     der = blob[_WIN_CERT_HEADER_LEN : _WIN_CERT_HEADER_LEN + der_len]
     return True, der
+
+
+def _signature_layout_ok(pe: Any, data: bytes, der: bytes) -> bool:
+    """True only if the certificate table hides nothing.
+
+    The table is excluded from the signed digest, so it must start after the
+    headers and every section, end exactly at end of file, and contain only the
+    certificate plus alignment padding (under 8 zero bytes). Otherwise unsigned
+    bytes can ride inside a file that still "verifies" (the CVE-2013-3900
+    class, or a table moved into the image).
+    """
+    bounds = _security_dir_bounds(pe)
+    if bounds is None:
+        return False
+    off, size = bounds
+    if off + size != len(data):
+        return False
+    image_end = max(
+        [int(pe.OPTIONAL_HEADER.SizeOfHeaders)]
+        + [s.PointerToRawData + s.SizeOfRawData for s in pe.sections if s.SizeOfRawData]
+    )
+    if off < image_end:
+        return False
+
+    dw_length = int.from_bytes(data[off : off + 4], "little")
+    padding = data[off + dw_length : off + size]
+    if dw_length > size or len(padding) >= 8 or any(padding):
+        return False
+
+    _, der_end = _read_tlv(der, 0)
+    slack = der[der_end:]
+    return len(slack) < 8 and not any(slack)
 
 
 # --------------------------------------------------------------------------- #
@@ -945,6 +977,15 @@ def verify(pe: Any, data: bytes) -> VerificationResult:
 
     thumbprint = cert_thumbprint_sha256(leaf)
     cn = _common_name(leaf)
+
+    try:
+        layout_ok = _signature_layout_ok(pe, data, der)
+    except Exception:  # noqa: BLE001 — an unreadable layout is not a safe one
+        layout_ok = False
+    if not layout_ok:
+        return VerificationResult(
+            False, "malformed-layout", thumbprint_sha256=thumbprint, signer_common_name=cn
+        )
 
     status = _verify_signed_data(pe, data, der, leaf)
     verified = status == "verified"
