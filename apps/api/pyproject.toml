@@ -1,120 +1,25 @@
 [project]
 name = "verdict-api"
 version = "0.1.0"
-description = "Verdict backend API — static file analysis, CTI enrichment, AI reports"
+description = "Verdict API: local static file analysis with an optional model report"
 requires-python = ">=3.12"
 dependencies = [
-    # Upper bounds added 2026-05-22 (F29) per Agent 3 audit advisory. Lockfile
-    # pins exact resolved versions so today is deterministic, but a future
-    # `uv lock --upgrade` could otherwise land a major (e.g. fastapi 1.0,
-    # pydantic 3.0) without a code review. At user #20 a silent ASGI signature
-    # change or pydantic model-decorator rename takes down every concurrent
-    # request — multi-user durability requires the manifest to refuse silent
-    # majors. Floors unchanged this batch (separate review).
+    # Upper bounds keep a future lock upgrade from landing a new major unseen.
+    # The floors are the first releases with no known advisory when set.
     "fastapi>=0.118,<1.0",
-    # starlette is fastapi's ASGI core (transitive). Pinned DIRECTLY here as a
-    # security floor: 2026-06-03 pre-push audit flagged starlette 1.0.0 with
-    # PYSEC-2026-161 (missing Host-header validation poisons request.url.path,
-    # which can bypass path-based security checks). Fixed in 1.0.1 (verified
-    # clean on OSV; Fly already resolves to 1.0.1 today). fastapi only requires
-    # `starlette>=0.46.0`, so without this explicit floor a lockfile-less
-    # resolve could regress to the vulnerable 1.0.0 — the manifest must refuse
-    # it. <2 keeps a surprise major out per the F29 upper-bound policy.
-    #
-    # 2026-06-17 floor raised 1.0.1 -> 1.3.1 (OSV/NVD drift sweep). pip-audit
-    # flagged the resolved build with CVE-2026-54283 (fixed 1.3.1) and
-    # CVE-2026-54282 (fixed 1.3.0) — both ASGI-core, request-path. Take the
-    # higher fix = 1.3.1 (verified clean on OSV/PyPI, PyPI tip 1.3.1).
-    "starlette>=1.3.1,<2",
+    "starlette>=1.3.1,<2",          # pinned directly as a security floor
     "uvicorn[standard]>=0.32,<1.0",
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.14.2,<3",
     "httpx>=0.28,<1.0",
-    # python-multipart >=0.0.27 closes 3 GHSAs against 0.0.20: arbitrary-file-write
-    # via non-default config (GHSA-wp53-j4wj-2cfg, fixed 0.0.22), DoS via large
-    # preamble/epilogue (GHSA-mj87-hwqh-73pj, fixed 0.0.26), DoS via unbounded
-    # part headers (GHSA-pp6c-gr5w-3c5g, fixed 0.0.27). Fly already resolves to
-    # 0.0.28 today; this raises the manifest floor so the guarantee survives the
-    # day apps/api gets a lockfile.
-    #
-    # 2026-06-17 floor raised 0.0.27 -> 0.0.31 (OSV/NVD drift sweep). pip-audit
-    # flagged the resolved 0.0.29 with CVE-2026-53540 (fixed 0.0.31) plus
-    # CVE-2026-53539 / CVE-2026-53538 (both fixed 0.0.30) — multipart parsing
-    # is on the /v1/analyze upload path. Take the higher fix = 0.0.31 (verified
-    # clean on OSV/PyPI, PyPI tip 0.0.32).
-    "python-multipart>=0.0.31,<0.1",
-    "psycopg[binary]>=3.2,<4",
-    "psycopg-pool>=3.2,<4.0",
+    "python-multipart>=0.0.31,<0.1",  # upload parsing
     "anthropic>=0.39,<1.0",
-    "aiosmtplib>=5.1.2,<6",
-    # cachetools backs the in-process JWKS key cache in clerk_auth.py. 1-hour
-    # TTL × 16 keys keeps RSA verification off the Clerk JWKS endpoint without
-    # missing key rotations. Pure-Python, no system deps.
-    "cachetools>=5.5,<6",
     "python-dotenv>=1.0,<2",
-    # pyjwt[crypto] verifies Clerk-issued RS256 JWTs against the JWKS fetched
-    # in clerk_auth.py. The [crypto] extra pulls in `cryptography` for RSA
-    # verification — required, the bare install only supports HMAC algorithms
-    # (and we explicitly reject HS256 to defend against the
-    # "public-key-as-shared-secret" forgery class).
-    #
-    # Floor pinned at >=2.12.0 to close GHSA-752w-5fwx-jx9f (CVE-2026-32597,
-    # CVSS 7.5 HIGH): PyJWT <=2.11.0 silently accepts unknown `crit` header
-    # extensions instead of rejecting per RFC 7515 §4.1.11. Our code does
-    # pre-check `alg in {"RS256"}` which blocks the HS256-confusion class
-    # independently, but the `crit` bypass is a separate CWE-345/863 vector
-    # — an attacker can inject a `crit` array that PyJWT silently ignores,
-    # defeating any future use of RFC 7800 cnf (PoP) or token-binding
-    # extensions. Fixed in 2.12.0.
-    #
-    # 2026-06-03 floor raised 2.12.0 -> 2.13.0 (pre-push audit). OSV flagged
-    # PyJWT 2.12.1 with PYSEC-2026-175/177/178/179 — all fixed in 2.13.0
-    # (verified clean on OSV). PyJWT is auth-critical (it verifies every
-    # Clerk RS256 JWT in clerk_auth.py), so an auth-path CVE is a must-fix
-    # even though the diff didn't introduce it. PyPI tip 2.13.0.
-    "pyjwt[crypto]>=2.15.0,<3",
-    # cryptography is transitive (pulled by pyjwt[crypto] for RSA verification).
-    # Pinned DIRECTLY here as a security floor — same pattern as starlette.
-    # 2026-06-17 OSV/NVD drift sweep: pip-audit flagged the resolved 48.0.0 with
-    # GHSA-537c-gmf6-5ccf (fixed 48.0.1). cryptography sits on the auth path
-    # (every Clerk RS256 JWT verify), so the advisory is request-reachable.
-    # pyjwt only requires `cryptography>=3.4`, so without this explicit floor a
-    # lockfile-less resolve could regress below 48.0.1 — the manifest must
-    # refuse it. <49 keeps the surprise major (49.0.0 is live) out per F29.
-    "cryptography>=50.0.0,<51",
-    # M2 static-analysis extractors (#18). All pure-Python wheels, no
-    # system-library dep — keeps the Fly Alpine image lean. Pinned to
-    # current-major to absorb patch CVEs without surprise breaking changes.
-    "pefile>=2024.8.26,<2026",     # PE header walk, imports/exports/sections/entropy
-    "oletools>=0.60,<0.70",        # OLE + OOXML macro detection (olevba/oleid)
-    # pypdf >=6.12.0 closes 22 GHSAs against the 5.x line plus two more DoS
-    # advisories (GHSA-248m-82v9-q6g6, GHSA-cj93-chg6-vgv8) that still hit
-    # 6.10.2 — both crafted-PDF DoS, fixed in 6.12.0 (verified vs OSV
-    # 2026-06-13). /v1/analyze accepts PDF uploads, so token holders could
-    # OOM the worker on the older line. Floor raised from 6.10.2 so the
-    # manifest itself can't resolve a vulnerable build; the lockfile already
-    # pins 6.12.0, so this is a no-op for the deployed image.
-    #
-    # 2026-06-17 floor raised 6.12.0 -> 6.13.0 (OSV/NVD drift sweep). pip-audit
-    # flagged 6.12.0 with five CVEs: CVE-2026-48735 (fixed 6.12.1),
-    # CVE-2026-49461 / CVE-2026-49460 (fixed 6.12.2), CVE-2026-54531 /
-    # CVE-2026-54530 (fixed 6.13.0). /v1/analyze parses untrusted PDF uploads,
-    # so all five are reachable. Take the highest fix = 6.13.0 (verified clean
-    # on OSV/PyPI, PyPI tip 6.13.2).
-    #
-    # 2026-06-25 floor raised 6.13.0 -> 6.13.3 (push-audit drift). GHSA-jm82-
-    # fx9c-mx94 (MODERATE, CWE-400/770: a crafted PDF with a missing stream
-    # /Length ignores defined memory limits -> memory DoS) hits 6.13.2; fixed
-    # 6.13.3 (verified vs OSV). Same /v1/analyze reachability. Lock now resolves
-    # 6.14.2 (also OSV-clean), so this floor bump is a no-op for the deployed
-    # image and only stops a fresh resolve from re-picking a vulnerable build.
-    "pypdf>=7.2.0,<8",            # PDF object tree, JS/Launch/EmbeddedFile detection
-    # PyYAML backs the detection-pack Sigma generator (detections/build.py):
-    # it serialises the rule dict to YAML and the validation gate
-    # (detections/validate.py) round-trips it back. Pure-Python, ubiquitous,
-    # actively maintained. >=6.0.2 clears the CVE-2020-14343 / CVE-2020-1747
-    # arbitrary-code-exec class (we only ever use safe_load/safe_dump anyway).
-    "pyyaml>=6.0.2,<7",            # Sigma YAML emit + round-trip validation
+    "cryptography>=50.0.0,<51",      # Authenticode verification
+    "pefile>=2024.8.26,<2026",       # PE headers, imports, sections
+    "oletools>=0.60,<0.70",          # OLE and OOXML macro detection
+    "pypdf>=7.2.0,<8",               # PDF structure
+    "pyyaml>=6.0.2,<7",              # Sigma rule output and round-trip check
 ]
 
 [project.optional-dependencies]
@@ -126,25 +31,12 @@ yara = [
     "yara-python>=4.5,<5",
 ]
 dev = [
-    # Upper bounds added 2026-05-22 (F29). Same reasoning as runtime deps:
-    # silent majors via `uv lock --upgrade` are a multi-user risk even in dev
-    # tooling (e.g. ruff 1.0 changing default rule selection, mypy 3.0
-    # changing strict-mode defaults — would silently flip CI from green to red
-    # for every contributor). Floors unchanged this batch.
-    # Note: pytest is already at 9.x and mypy at 2.x in the resolved lock
-    # (floors of 8.3 / 1.13 admitted those majors silently); a follow-up
-    # bounded batch will bump floors to match reality.
     "pytest>=8.3,<10",
     "pytest-asyncio>=0.24,<2",
     "ruff>=0.8,<1.0",
     "mypy>=1.13,<3",
-    # Include yara so dev shells get full coverage by default.
-    "yara-python>=4.5,<5",
-    # pip-audit drives the monthly lockfile vulnerability sweep
-    # (scripts/observability/dep_audit_watchdog.py, F28). Runs against
-    # the resolved uv.lock so transitive CVEs surface before users hit
-    # them. PyPA-maintained, pure-Python; safe to live in dev only.
-    "pip-audit>=2.7,<3",
+    "yara-python>=4.5,<5",           # so dev runs cover the YARA path
+    "pip-audit>=2.7,<3",             # dependency advisory check
 ]
 
 [build-system]
