@@ -2,8 +2,9 @@
 
 A small file can make olevba and olefile run for hours or use gigabytes: a
 macro stream that expands 680 times, a sector chain that loops, a stream listed
-thousands of times, a zlib part with no size limit. Neither library takes a
-limit, so the functions that do the unbounded work are wrapped here.
+thousands of times, a zlib part with no size limit, a ZIP part that Python's
+``zipfile`` unpacks all at once. None of them takes a limit, so the functions
+that do the unbounded work are wrapped here.
 
 The wrappers act only inside :func:`limits`, and only for the calling thread.
 One item that is too large is cut and the scan goes on. A file that uses up a
@@ -12,8 +13,10 @@ whole budget stops the scan with :class:`LimitReached`.
 
 from __future__ import annotations
 
+import io
 import re
 import threading
+import zipfile
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,6 +33,12 @@ MAX_ZLIB_PART = 16 * MiB
 # Embedded PowerPoint storages, each of which is parsed as a file of its own.
 MAX_STORAGES = 256
 _MAX_ZLIB_TRIES = 16
+# Compressed bytes of ZIP parts opened, per file. The parts of a real document do
+# not overlap, so this is only reached by a part that is listed many times.
+MAX_ZIP_READ = 256 * MiB
+# ``zipfile`` honours the size asked for only for these. For bzip2 and LZMA it
+# unpacks a whole input block, which can be gigabytes. Office uses neither.
+ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 # olevba's own pattern for this is a str, which fails on bytes.
 _ZLIB_HEADER = re.compile(rb"\x78")
 
@@ -47,6 +56,7 @@ class Budget:
         self.read = 0
         self.output = 0
         self.storages = 0
+        self.zip_read = 0
         self.notes: set[str] = set()
 
     def stop(self, note: str) -> None:
@@ -62,6 +72,11 @@ class Budget:
         self.output += size
         if self.output > MAX_OUTPUT:
             self.stop("too much decompressed data")
+
+    def charge_zip(self, size: int) -> None:
+        self.zip_read += size
+        if self.zip_read > MAX_ZIP_READ:
+            self.stop("too much compressed data in ZIP parts")
 
     def charge_storage(self) -> None:
         self.storages += 1
@@ -97,6 +112,24 @@ def _inflate(data: Any, budget: Budget) -> tuple[bytes, bool]:
         complete = decompressor.eof
     budget.charge_output(len(out))
     return out, complete
+
+
+def _install_zip() -> None:
+    open_part = zipfile.ZipFile.open
+
+    def limited_part(self, name, mode="r", pwd=None, *, force_zip64=False):
+        budget = _budget()
+        if budget is None or mode != "r":
+            return open_part(self, name, mode, pwd, force_zip64=force_zip64)
+        info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
+        if info.compress_type not in ZIP_METHODS:
+            budget.notes.add("a ZIP part with unsupported compression was not read")
+            # Empty, so that the parts beside it are still scanned.
+            return io.BytesIO()
+        budget.charge_zip(info.compress_size)
+        return open_part(self, info, mode, pwd)
+
+    zipfile.ZipFile.open = limited_part
 
 
 def _install() -> None:
@@ -201,4 +234,5 @@ def _install() -> None:
         olevba.mso_file_extract = limited_mso
         ppt_parser.iterative_decompress = limited_inflate
         ppt_parser.PptParser.read_vba_storage_data = limited_read_storage
+        _install_zip()
         _installed = True

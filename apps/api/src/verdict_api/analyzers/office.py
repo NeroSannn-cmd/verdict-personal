@@ -161,6 +161,19 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
     errors: list[str] = []
     info = OleInfo()
 
+    with _olevba_limits.limits() as budget:
+        parsed = _scan(data, info, errors)
+    errors.extend(
+        f"office: resource limit, {note}; the macro scan is incomplete"
+        for note in sorted(budget.notes)
+    )
+    if not parsed and not info.external_relationships:
+        return None, errors
+    return info, errors
+
+
+def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:
+    """Fill ``info``. False if olevba could not open the file."""
     # ---- OOXML external relationships pass (cheap, no olevba dep) ----
     # Even if olevba below explodes, we want this signal.
     if data[:4] == b"PK\x03\x04":
@@ -170,29 +183,19 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
             errors.append(f"office.rels: {e.__class__.__name__}")
 
     # ---- Macro extraction via olevba ----
-    if _macro_parts_too_large(data):
-        errors.append("office: embedded macro parts too large; macro scan skipped")
-        return info, errors
-
     try:
-        from oletools.olevba import VBA_Parser  # type: ignore[import-untyped]
-    except ImportError as e:
-        errors.append(f"office: olevba import failed: {e.__class__.__name__}")
-        # Still return the rels info we collected.
-        return info, errors
-
-    with _olevba_limits.limits() as budget:
+        if _macro_parts_too_large(data):
+            errors.append("office: embedded macro parts too large; macro scan skipped")
+            return True
         try:
-            parsed = _scan_macros(VBA_Parser, data, info, errors)
-        except _olevba_limits.LimitReached:
-            parsed = True
-    errors.extend(
-        f"office: resource limit, {note}; the macro scan is incomplete"
-        for note in sorted(budget.notes)
-    )
-    if not parsed and not info.external_relationships:
-        return None, errors
-    return info, errors
+            from oletools.olevba import VBA_Parser  # type: ignore[import-untyped]
+        except ImportError as e:
+            errors.append(f"office: olevba import failed: {e.__class__.__name__}")
+            # Still return the rels info we collected.
+            return True
+        return _scan_macros(VBA_Parser, data, info, errors)
+    except _olevba_limits.LimitReached:
+        return True
 
 
 def _scan_macros(vba_parser: Any, data: bytes, info: OleInfo, errors: list[str]) -> bool:
@@ -360,6 +363,11 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
             for zinfo in entries[:_MAX_ZIP_ENTRIES]:
                 if not _RELS_FILENAME_RE.search(zinfo.filename):
                     continue
+                if zinfo.compress_type not in _olevba_limits.ZIP_METHODS:
+                    note = "office.rels: a part with unsupported compression was not read"
+                    if note not in errors:
+                        errors.append(note)
+                    continue
                 limit = min(_MAX_RELS_ENTRY_BYTES, _MAX_RELS_TOTAL_BYTES - total)
                 if limit <= 0:
                     errors.append("office.rels: size budget used up; scan is incomplete")
@@ -388,6 +396,7 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
                         errors.append(f"office.rels: more than {_MAX_RELS_URLS} external targets")
                         return urls
                     urls.append(url)
-    except zipfile.BadZipFile:
+    except (zipfile.BadZipFile, _olevba_limits.LimitReached):
+        # Keep the targets found so far.
         return urls
     return urls
