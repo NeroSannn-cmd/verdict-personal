@@ -59,3 +59,16 @@ def test_unknown_hash_is_404():
 
 def test_malformed_hash_is_422():
     assert client.get("/v1/detections/nope").status_code == 422
+
+
+def test_without_a_verdict_the_reason_does_not_claim_one() -> None:
+    """With no API key there is no verdict; that is not a clean bill of health."""
+    store.reports.put(_result(None))
+    reason = client.get(f"/v1/detections/{_SHA}").json()["reason"]
+    assert "No verdict was produced" in reason
+    assert "does not warrant" not in reason
+
+
+def test_a_clean_verdict_keeps_its_reason():
+    store.reports.put(_result("clean"))
+    assert "does not warrant" in client.get(f"/v1/detections/{_SHA}").json()["reason"]

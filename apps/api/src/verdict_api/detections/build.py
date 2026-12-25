@@ -683,7 +683,12 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
             available=False,
             reason=(
                 "Detection rules are generated only for suspicious or malicious "
-                "verdicts. This file's verdict does not warrant blocking artifacts."
+                "verdicts. "
+                + (
+                    "No verdict was produced for this file, which does not mean it is safe."
+                    if label is None
+                    else "This file's verdict does not warrant blocking artifacts."
+                )
             ),
             generated_utc=generated,
             ioc_counts={},
