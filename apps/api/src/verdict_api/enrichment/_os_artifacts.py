@@ -46,7 +46,7 @@ import re
 # ``<name>.so`` from the *blob* and treat any base seen with a numeric version
 # suffix as a definite library. ``[\w+-]`` deliberately excludes ``.`` so the
 # captured base starts at the library name, not an earlier dotted token.
-_RE_VERSIONED_SO = re.compile(r"\b([\w+-]+\.so)\.\d", re.IGNORECASE)
+_RE_VERSIONED_SO = re.compile(r"\b([\w+-]{1,64}\.so)\.\d", re.IGNORECASE)
 
 
 def is_shared_library(name: str) -> bool:

@@ -69,8 +69,10 @@ _RE_IPV6 = re.compile(
 )
 _RE_URL = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 _RE_HASH = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
+# Label count and TLD length are bounded: unbounded repetition is quadratic on
+# long dotted junk from an attacker-controlled file.
 _RE_DOMAIN = re.compile(
-    r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b",
+    r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,32}[a-z]{2,63}\b",
     re.IGNORECASE,
 )
 # Email — strict enough to avoid matching `co@host` in a log line. Local part

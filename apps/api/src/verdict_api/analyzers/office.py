@@ -123,6 +123,12 @@ _MAX_RELS_ENTRY_BYTES = 8 * 1024 * 1024  # per-entry decompressed ceiling
 _MAX_RELS_TOTAL_BYTES = 32 * 1024 * 1024  # running decompressed budget
 _MAX_ZIP_ENTRIES = 4096  # central-directory scan ceiling
 
+# olevba reads every ZIP part that starts with the OLE signature fully into
+# memory, so those parts are measured (actual, not declared size) first.
+_OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
+_MAX_OLE_PART_BYTES = 16 * 1024 * 1024
+_MAX_OLE_TOTAL_BYTES = 32 * 1024 * 1024
+
 
 def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
     """Extract macro + external-relationship facts from an Office document.
@@ -152,6 +158,10 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
             errors.append(f"office.rels: {e.__class__.__name__}")
 
     # ---- Macro extraction via olevba ----
+    if _macro_parts_too_large(data):
+        errors.append("office: embedded macro parts too large; macro scan skipped")
+        return info, errors
+
     try:
         from oletools.olevba import VBA_Parser  # type: ignore[import-untyped]
     except ImportError as e:
@@ -203,6 +213,37 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _macro_parts_too_large(data: bytes) -> bool:
+    """True if a ZIP-based document's OLE parts would exhaust memory."""
+    buf = io.BytesIO(data)
+    if not zipfile.is_zipfile(buf):
+        return False
+    total = 0
+    try:
+        with zipfile.ZipFile(buf) as zf:
+            entries = zf.infolist()
+            if len(entries) > _MAX_ZIP_ENTRIES:
+                return True
+            for zinfo in entries:
+                try:
+                    with zf.open(zinfo) as fh:
+                        chunk = fh.read(len(_OLE_MAGIC))
+                        if chunk != _OLE_MAGIC:
+                            continue
+                        size = 0
+                        while chunk:
+                            size += len(chunk)
+                            total += len(chunk)
+                            if size > _MAX_OLE_PART_BYTES or total > _MAX_OLE_TOTAL_BYTES:
+                                return True
+                            chunk = fh.read(1024 * 1024)
+                except Exception:  # noqa: BLE001 — unreadable here, unreadable to olevba
+                    continue
+    except zipfile.BadZipFile:
+        return False
+    return False
 
 
 def _scan_macro_source(
