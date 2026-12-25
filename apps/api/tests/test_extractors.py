@@ -301,8 +301,11 @@ def test_office_rels_real_decompression_bomb_skipped():
     data = _zip_with_rels([("word/_rels/settings.xml.rels", bomb)])
     # The compressed zip is tiny despite the 9 MB declared payload.
     assert len(data) < 256 * 1024
-    urls = office._extract_external_relationships(data)
-    assert urls == []  # skipped on declared size; never decompressed
+    errors: list[str] = []
+    urls = office._extract_external_relationships(data, errors)
+    # Only the first 8 MiB is decompressed; the cut is reported, not silent.
+    assert urls == ["http://evil.example.com/bomb.dotm"]
+    assert errors == ["office.rels: oversized part; only its start was scanned"]
 
 
 def test_office_rels_legit_entry_still_extracted():
@@ -311,7 +314,7 @@ def test_office_rels_legit_entry_still_extracted():
     data = _zip_with_rels(
         [("word/_rels/settings.xml.rels", _rels_xml("http://legit.example.com/t.dotm"))]
     )
-    urls = office._extract_external_relationships(data)
+    urls = office._extract_external_relationships(data, [])
     assert urls == ["http://legit.example.com/t.dotm"]
 
 
@@ -322,7 +325,7 @@ def test_office_rels_per_entry_cap_skips(monkeypatch):
     data = _zip_with_rels(
         [("word/_rels/settings.xml.rels", _rels_xml("http://evil.example.com/x.dotm"))]
     )
-    assert office._extract_external_relationships(data) == []
+    assert office._extract_external_relationships(data, []) == []
 
 
 def test_office_rels_total_budget_stops_scan(monkeypatch):
@@ -338,7 +341,7 @@ def test_office_rels_total_budget_stops_scan(monkeypatch):
             ("word/_rels/b.xml.rels", _rels_xml("http://b.example.com/2.dotm")),
         ]
     )
-    urls = office._extract_external_relationships(data)
+    urls = office._extract_external_relationships(data, [])
     assert urls == ["http://a.example.com/1.dotm"]  # second skipped on budget
 
 
@@ -349,7 +352,7 @@ def test_office_rels_entry_count_cap_stops_scan(monkeypatch):
     data = _zip_with_rels(
         [("word/_rels/settings.xml.rels", _rels_xml("http://evil.example.com/y.dotm"))]
     )
-    assert office._extract_external_relationships(data) == []
+    assert office._extract_external_relationships(data, []) == []
 
 
 def _zip_with_lying_filesize(name: str, body: str, declared_lie: int = 100) -> bytes:
@@ -396,7 +399,7 @@ def test_office_rels_lying_filesize_bomb_skipped(monkeypatch):
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         rels = next(z for z in zf.infolist() if z.filename.endswith(".rels"))
         assert rels.file_size == 100  # the header lies
-    urls = office._extract_external_relationships(data)
+    urls = office._extract_external_relationships(data, [])
     assert urls == []  # streaming read caught the overrun; URL suppressed
 
 

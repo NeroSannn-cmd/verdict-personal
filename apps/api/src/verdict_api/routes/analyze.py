@@ -17,6 +17,7 @@ import hashlib
 import logging
 import threading
 import time
+import unicodedata
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -92,40 +93,29 @@ def _safe_content_type(raw: str | None) -> str | None:
 
 
 def _safe_filename(raw: str | None) -> str | None:
-    """Sanitise the client-supplied multipart filename before it is stored in
-    the AnalysisResult and later echoed to the dashboard.
+    """Clean the client-supplied filename before it is stored, shown and quoted
+    in detection rules.
 
-    The filename is fully attacker-controlled (multipart ``Content-Disposition``
-    header) and flows untrusted into the JSON response, the analyses table, and
-    eventually an HTML-rendering UI. We:
-
-    * strip C0/C1 control characters (incl. NUL, CR/LF — header/log injection)
-      and the Unicode line/paragraph separators;
-    * strip the HTML-significant ``<`` ``>`` so a name like
-      ``<img src=x onerror=…>.docx`` can't seed stored XSS in a future
-      dashboard that forgets to escape (defence-in-depth — the UI must still
-      escape, but the value is clean at rest);
-    * collapse to None if nothing printable survives;
-    * cap to ``_FILENAME_CAP`` (mirrors AnalysisResult.filename max_length=255)
-      so a tampered header can't crash schema construction.
-
-    Sanity audit F4 (2026-06-04).
+    Removes control characters, invisible format characters (bidi overrides such
+    as U+202E can show ``fdp.exe`` as ``exe.pdf``), line separators and ``<>``.
+    Path separators become ``_``. A long name keeps its extension.
     """
     if not raw:
         return None
-    # Drop control chars (C0 0x00-0x1F, DEL 0x7F, C1 0x80-0x9F) + Unicode
-    # LINE/PARAGRAPH SEPARATOR, and the HTML metacharacters < >.
     cleaned = "".join(
-        ch
+        "_" if ch in "/\\" else ch
         for ch in raw
-        if ch not in "<>"
-        and not (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F)
-        and ch not in ("\u2028", "\u2029")
+        if ch not in "<>" and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")
     )
     trimmed = cleaned.strip()
     if not trimmed:
         return None
-    return trimmed[:_FILENAME_CAP]
+    if len(trimmed) <= _FILENAME_CAP:
+        return trimmed
+    stem, dot, ext = trimmed.rpartition(".")
+    if not dot or len(ext) > 16:
+        return trimmed[:_FILENAME_CAP]
+    return f"{stem[: _FILENAME_CAP - len(ext) - 1]}.{ext}"
 
 
 async def _stream_and_hash(file: UploadFile) -> tuple[bytes, str, int]:

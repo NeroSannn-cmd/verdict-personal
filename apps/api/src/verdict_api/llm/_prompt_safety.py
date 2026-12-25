@@ -10,8 +10,7 @@ import re
 
 _UNTRUSTED_OPEN = "<untrusted>"
 _UNTRUSTED_CLOSE = "</untrusted>"
-_UNTRUSTED_CLOSE_ESCAPED = "<\\/untrusted>"
-_CLOSE_TAG_RE = re.compile(re.escape(_UNTRUSTED_CLOSE), re.IGNORECASE)
+_CLOSE_TAG_RE = re.compile(r"<\s*/\s*(?=untrusted)", re.IGNORECASE)
 
 
 def wrap_untrusted(body: str) -> str:
@@ -20,11 +19,12 @@ def wrap_untrusted(body: str) -> str:
     Escapes any literal close-tag inside the body so an attacker can't close
     the wrapper early and re-open as instructions. The escape form
     ``<\\/untrusted>`` is visually obvious to a reviewer and harmless to the
-    model's parsing. Case-insensitive so ``</UNTRUSTED>`` is caught too.
+    model's parsing. Case, spacing and extra attributes do not matter:
+    ``</UNTRUSTED >`` and ``< / untrusted x=1>`` are caught too.
     """
     if not body:
         return f"{_UNTRUSTED_OPEN}\n{_UNTRUSTED_CLOSE}"
-    safe = _CLOSE_TAG_RE.sub(_UNTRUSTED_CLOSE_ESCAPED, body)
+    safe = _CLOSE_TAG_RE.sub(lambda _: "<\\/", body)
     return f"{_UNTRUSTED_OPEN}\n{safe}\n{_UNTRUSTED_CLOSE}"
 
 

@@ -30,6 +30,7 @@ are fast enough for 25 MB inputs (<200 ms on the CI box). No C extension needed.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from verdict_api.schemas.analysis import StringHit
 
@@ -118,6 +119,14 @@ def extract(
         errors.append(f"strings: list cut to the first {max_strings}")
 
     return hits, errors
+
+
+def iter_runs(data: bytes) -> Iterator[tuple[int, str, str]]:
+    """Every run as ``(offset, encoding, text)``, one at a time and uncapped."""
+    for m in _ASCII_RUN.finditer(data):
+        yield m.start(), "ascii", m.group(0).decode("latin-1")
+    for m in _UTF16LE_RUN.finditer(data):
+        yield m.start(), "utf-16le", m.group(0)[::2].decode("latin-1")
 
 
 # Every byte that cannot be part of an ASCII run becomes a line break.

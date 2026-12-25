@@ -241,26 +241,6 @@ def test_strings_search_is_case_insensitive():
     assert "PowerShell.EXE" in out
 
 
-def test_strings_search_regex():
-    data = b"call https://a.example then http://b.example done"
-    out = asyncio.run(
-        inv._strings_search_handler(
-            {"query": r"https?://[a-z.]+", "regex": True}, _strings_ctx(data)
-        )
-    )
-    assert "match" in out.lower()
-
-
-def test_strings_search_bad_regex_is_clean_error():
-    out = asyncio.run(
-        inv._strings_search_handler(
-            {"query": "(unclosed", "regex": True}, _strings_ctx(b"abc")
-        )
-    )
-    assert out.startswith("error:")
-    assert "invalid regex" in out
-
-
 def test_strings_search_no_match_is_evidence():
     out = asyncio.run(
         inv._strings_search_handler({"query": "nonexistent"}, _strings_ctx(b"hello world"))

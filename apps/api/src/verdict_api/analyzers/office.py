@@ -38,6 +38,7 @@ Bounds:
 from __future__ import annotations
 
 import contextlib
+import html
 import io
 import logging
 import re
@@ -108,10 +109,14 @@ _SUSPICIOUS_REGEX = re.compile("|".join(_SUSPICIOUS_PATTERNS), re.IGNORECASE)
 # `oleObject` or `attachedTemplate` pointing at http(s) URLs (remote
 # template injection / remote OLE).
 _RELS_FILENAME_RE = re.compile(r"\.rels$")
-_EXTERNAL_REL_RE = re.compile(
-    rb'Target="(?P<url>https?://[^"]+)"\s+TargetMode="External"',
-    re.IGNORECASE,
+# A whole <Relationship> tag, then each attribute in it. Attributes may come in
+# any order and use either quote. "<" cannot appear inside a tag, which keeps
+# the match linear on unterminated input.
+_REL_TAG_RE = re.compile(
+    r"""<(?:[\w.-]+:)?Relationship(?=[\s/>])((?:"[^"<]*"|'[^'<]*'|[^"'<>])*)>"""
 )
+_REL_ATTR_RE = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+_MAX_RELS_URLS = 32
 
 # Cap macro count + per-macro source size in the returned info.
 _MAX_MACROS = 32
@@ -153,7 +158,7 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
     # Even if olevba below explodes, we want this signal.
     if data[:4] == b"PK\x03\x04":
         try:
-            info.external_relationships = _extract_external_relationships(data)
+            info.external_relationships = _extract_external_relationships(data, errors)
         except Exception as e:  # noqa: BLE001
             errors.append(f"office.rels: {e.__class__.__name__}")
 
@@ -277,98 +282,64 @@ def _safe_decode(raw: Any) -> str:
     return str(raw or "")
 
 
-def _extract_external_relationships(zip_bytes: bytes) -> list[str]:
+def _external_urls(raw: bytes) -> list[str]:
+    """The http(s) targets of external relationships in one ``.rels`` part."""
+    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    text = raw.decode("utf-16" if wide else "utf-8", errors="replace")
+    urls: list[str] = []
+    for tag in _REL_TAG_RE.finditer(text):
+        attrs = {
+            name: html.unescape(double or single)
+            for name, double, single in _REL_ATTR_RE.findall(tag.group(1))
+        }
+        target = attrs.get("Target", "").strip()
+        if attrs.get("TargetMode", "").lower() == "external" and target.lower().startswith(
+            ("http://", "https://")
+        ):
+            urls.append(target)
+    return urls
+
+
+def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list[str]:
     """Walk the .rels files inside an OOXML zip and return external URLs.
 
-    Zip-bomb hardening (sanity audit F3, 2026-06-04)
-    ------------------------------------------------
-    ``zf.read(name)`` decompresses the ENTIRE entry into memory. A
-    decompression-bomb sample (a few-KB ``.rels`` whose DEFLATE stream expands
-    to gigabytes) would OOM the 512 MB Fly VM and take the whole machine down.
-    We therefore bound three independent axes before ever calling ``read``:
-
-    * **Per-entry declared size** — skip any ``.rels`` whose ``ZipInfo.file_size``
-      (uncompressed size from the central directory) exceeds
-      ``_MAX_RELS_ENTRY_BYTES``. ``.rels`` files are tiny XML manifests; a
-      multi-MB one is pathological, not legitimate.
-    * **Running decompressed total** — stop once the sum of decompressed
-      ``.rels`` bytes crosses ``_MAX_RELS_TOTAL_BYTES``, so many medium entries
-      can't add up to an OOM either.
-    * **Entry-count ceiling** — only scan the first ``_MAX_ZIP_ENTRIES`` members
-      so a zip with millions of central-directory records can't pin the CPU.
-
-    ``ZipInfo.file_size`` is attacker-supplied (it's just a central-directory
-    header field), so the declared-size check is only a cheap *fast-path*, NOT
-    the load-bearing defence. The actual guard is the **streaming read**: we
-    open the member and read at most ``_MAX_RELS_ENTRY_BYTES + 1`` *decompressed*
-    bytes via ``ZipExtFile.read(n)`` (which decompresses lazily and stops at
-    ``n``), so even a member whose header lies low (declares 1 KB, deflate
-    stream expands to 2 GB) can never pull more than ~8 MB into memory before we
-    notice it overran and skip it. ``zf.read(zinfo)`` (whole-member) was the
-    original OOM vector on the 512 MB VM; the bounded read closes it.
+    Zip-bomb bounds: each part is read as a stream to at most
+    ``_MAX_RELS_ENTRY_BYTES`` (the declared size is attacker-supplied, so it is
+    not trusted), all parts together to ``_MAX_RELS_TOTAL_BYTES``, and only the
+    first ``_MAX_ZIP_ENTRIES`` members are scanned. Anything left unread is
+    added to ``errors``, so a partial scan never looks like a clean one.
     """
     urls: list[str] = []
-    total_decompressed = 0
-    entries_scanned = 0
+    total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            for zinfo in zf.infolist():
-                entries_scanned += 1
-                if entries_scanned > _MAX_ZIP_ENTRIES:
-                    logger.warning(
-                        "office: zip entry-count cap (%d) hit; stopping .rels scan",
-                        _MAX_ZIP_ENTRIES,
-                    )
-                    break
+            entries = zf.infolist()
+            if len(entries) > _MAX_ZIP_ENTRIES:
+                errors.append(f"office.rels: only the first {_MAX_ZIP_ENTRIES} parts were scanned")
+            for zinfo in entries[:_MAX_ZIP_ENTRIES]:
                 if not _RELS_FILENAME_RE.search(zinfo.filename):
                     continue
-                # Pre-filter on the declared uncompressed size. A legitimate
-                # .rels manifest is < 64 KB; anything multi-MB is a bomb.
-                if zinfo.file_size > _MAX_RELS_ENTRY_BYTES:
-                    logger.warning(
-                        "office: skipping oversized .rels (%d bytes declared) — "
-                        "possible decompression bomb",
-                        zinfo.file_size,
-                    )
-                    continue
-                if total_decompressed + zinfo.file_size > _MAX_RELS_TOTAL_BYTES:
-                    logger.warning(
-                        "office: .rels decompression budget (%d bytes) exhausted; stopping scan",
-                        _MAX_RELS_TOTAL_BYTES,
-                    )
+                limit = min(_MAX_RELS_ENTRY_BYTES, _MAX_RELS_TOTAL_BYTES - total)
+                if limit <= 0:
+                    errors.append("office.rels: size budget used up; scan is incomplete")
                     break
-                # Streaming bounded read — the load-bearing defence. Read at most
-                # _MAX_RELS_ENTRY_BYTES + 1 *decompressed* bytes. A lying
-                # central-directory file_size (declares small, decompresses huge)
-                # cannot OOM the 512 MB VM: ZipExtFile.read(n) decompresses lazily
-                # and stops after n bytes regardless of the header's claim.
                 try:
                     with zf.open(zinfo) as fh:
-                        raw = fh.read(_MAX_RELS_ENTRY_BYTES + 1)
-                except Exception:  # noqa: BLE001
+                        raw = fh.read(limit + 1)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"office.rels: a part was unreadable ({e.__class__.__name__})")
                     continue
-                if len(raw) > _MAX_RELS_ENTRY_BYTES:
-                    # Header lied about file_size; the real stream overran the
-                    # per-entry cap. Skip it — never trust the declared size.
-                    logger.warning(
-                        "office: .rels actual decompressed size exceeded per-entry "
-                        "cap (%d bytes) — possible decompression bomb; skipping",
-                        _MAX_RELS_ENTRY_BYTES,
-                    )
-                    continue
-                total_decompressed += len(raw)
-                if total_decompressed > _MAX_RELS_TOTAL_BYTES:
-                    # Cumulative real bytes blew the total budget.
-                    logger.warning(
-                        "office: .rels actual decompressed size exceeded budget; stopping scan"
-                    )
-                    break
-                for m in _EXTERNAL_REL_RE.finditer(raw):
-                    url = m.group("url").decode("ascii", errors="replace")
-                    if url not in urls:
-                        urls.append(url)
-                if len(urls) >= 32:  # cap, same rationale as imports cap
-                    break
+                if len(raw) > limit:
+                    errors.append("office.rels: oversized part; only its start was scanned")
+                    raw = raw[:limit]
+                total += len(raw)
+                for url in _external_urls(raw):
+                    if url in urls:
+                        continue
+                    if len(urls) >= _MAX_RELS_URLS:
+                        errors.append(f"office.rels: more than {_MAX_RELS_URLS} external targets")
+                        return urls
+                    urls.append(url)
     except zipfile.BadZipFile:
         return urls
     return urls

@@ -9,7 +9,8 @@ machine, together with the 127.0.0.1 bind:
   readers of a request can disagree about which one counts.
 * ``BodySizeLimitMiddleware`` caps the request body, both as declared and as
   received, so a chunked upload is cut off too.
-* ``StripFingerprintHeadersMiddleware`` drops runtime-fingerprint headers.
+* ``StripFingerprintHeadersMiddleware`` drops runtime-fingerprint headers and marks
+  every response as not to be cached or sniffed.
 
 The first two are plain ASGI: they must see every header and every body chunk.
 """
@@ -112,10 +113,15 @@ class BodySizeLimitMiddleware:
 _FINGERPRINT_HEADERS = ("server", "x-powered-by")
 
 
+# Reports hold data from samples: keep them out of caches and content sniffing.
+RESPONSE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
 class StripFingerprintHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         for header in _FINGERPRINT_HEADERS:
             if header in response.headers:
                 del response.headers[header]
+        response.headers.update(RESPONSE_HEADERS)
         return response

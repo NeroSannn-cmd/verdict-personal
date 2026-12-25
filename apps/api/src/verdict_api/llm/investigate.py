@@ -32,9 +32,9 @@ truncation), ``decode_blob`` (base64/hex de-obfuscation) and ``strings_search``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -263,56 +263,40 @@ _DECODE_BLOB_TOOL = Tool(
 # Tool: strings_search
 # --------------------------------------------------------------------------- #
 
-# Scan a generous slice of the sample's printable strings — far past the triage
-# summary's truncation — but bounded so a pure-text upload can't farm work.
-_STRINGS_SEARCH_MAX_STRINGS = 20_000
+# The whole file is searched, past the truncation in the triage summary.
 _STRINGS_SEARCH_MAX_HITS = 50
 _STRINGS_QUERY_MAX_LEN = 256
 
 
 async def _strings_search_handler(args: dict[str, Any], ctx: ToolContext) -> str:
-    """Grep the sample's printable strings for a query the model spotted.
-
-    The triage summary caps strings at a couple thousand and truncates; a C2
-    domain or a give-away API name can sit past the cut. This re-extracts a
-    generous slice of ASCII+UTF-16LE strings from the raw bytes and filters them
-    by a literal substring (default, case-insensitive) or a regex.
-    """
+    """Search the sample's printable strings for something the model spotted."""
     query = args.get("query")
     if not isinstance(query, str) or not query.strip():
         return "error: 'query' must be a non-empty string."
     query = query[:_STRINGS_QUERY_MAX_LEN]
 
-    use_regex = bool(args.get("regex", False))
-    matcher: Any
-    if use_regex:
-        try:
-            matcher = re.compile(query, re.IGNORECASE)
-        except re.error as e:
-            return f"error: invalid regex {query!r}: {e}."
-    else:
-        needle = query.lower()
-        matcher = None
+    return await asyncio.to_thread(_search_strings, ctx.data, query)
 
-    hits, _errors = strings_mod.extract(ctx.data, max_strings=_STRINGS_SEARCH_MAX_STRINGS)
+
+def _search_strings(data: bytes, query: str) -> str:
+    """Case-insensitive substring search over every printable string.
+
+    No regular expressions: the pattern would come from a model that reads
+    attacker text, and a backtracking pattern can run for hours.
+    """
+    needle = query.lower()
     matched: list[str] = []
-    for h in hits:
-        if len(matched) >= _STRINGS_SEARCH_MAX_HITS:
-            break
-        value = h.value
-        ok = matcher.search(value) if matcher is not None else (needle in value.lower())
-        if ok:
-            matched.append(f"@0x{h.offset:x} [{h.encoding}] {value}")
+    for offset, encoding, value in strings_mod.iter_runs(data):
+        if needle in value.lower():
+            matched.append(f"@0x{offset:x} [{encoding}] {value[:512]}")
+            if len(matched) >= _STRINGS_SEARCH_MAX_HITS:
+                break
 
     if not matched:
-        scanned = len(hits)
-        cap_note = " (string scan hit its cap; result may be incomplete)" if (
-            scanned >= _STRINGS_SEARCH_MAX_STRINGS
-        ) else ""
         return (
-            f"No printable string matched {query!r} across {scanned} extracted "
-            f"strings{cap_note}. Absence is evidence but not proof — the string "
-            "could be encoded (try decode_blob) or in a packed/encrypted section."
+            f"No printable string matched {query!r}. Absence is evidence but not "
+            "proof: the string could be encoded (try decode_blob) or in a "
+            "packed or encrypted section."
         )
     more = "" if len(matched) < _STRINGS_SEARCH_MAX_HITS else " (capped; refine the query)"
     return f"{len(matched)} string match(es) for {query!r}{more}:\n" + "\n".join(matched)
@@ -322,10 +306,10 @@ _STRINGS_SEARCH_TOOL = Tool(
     name="strings_search",
     description=(
         "Search the sample's printable strings (ASCII + UTF-16LE) for a substring "
-        "or regex — across the FULL sample, past the truncation in the triage "
+        "across the FULL sample, past the truncation in the triage "
         "summary. Use it to confirm a suspected URL, domain, API name, file path, "
         "registry key, or command fragment is actually present, with its byte "
-        "offset. Set regex=true to use a regular expression. A no-match result is "
+        "offset. A no-match result is "
         "meaningful (the string may be encoded — try decode_blob)."
     ),
     input_schema={
@@ -333,13 +317,7 @@ _STRINGS_SEARCH_TOOL = Tool(
         "properties": {
             "query": {
                 "type": "string",
-                "description": (
-                    "Literal substring (case-insensitive) or, with regex=true, a pattern."
-                ),
-            },
-            "regex": {
-                "type": "boolean",
-                "description": "Treat 'query' as a regular expression. Default false.",
+                "description": "Literal substring, matched case-insensitively.",
             },
         },
         "required": ["query"],

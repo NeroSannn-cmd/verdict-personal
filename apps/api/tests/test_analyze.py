@@ -130,4 +130,4 @@ def test_analyze_sanitises_filename_in_response():
     assert r.status_code == 200, r.text
     name = r.json()["filename"]
     assert "<" not in name and ">" not in name
-    assert name == "scriptalert(1)/script.txt"
+    assert name == "scriptalert(1)_script.txt"
