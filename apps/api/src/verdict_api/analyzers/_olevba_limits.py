@@ -13,6 +13,7 @@ whole budget stops the scan with :class:`LimitReached`.
 
 from __future__ import annotations
 
+import array
 import io
 import re
 import threading
@@ -36,6 +37,11 @@ _MAX_ZLIB_TRIES = 16
 # Compressed bytes of ZIP parts opened, per file. The parts of a real document do
 # not overlap, so this is only reached by a part that is listed many times.
 MAX_ZIP_READ = 256 * MiB
+# Directory entries per OLE file, and over every open of one upload. olefile and
+# olevba search them one by one, once per storage: quadratic. A large real
+# document has a few thousand.
+MAX_DIR_ENTRIES = 16_384
+MAX_DIR_ENTRIES_TOTAL = 4 * MAX_DIR_ENTRIES
 # ``zipfile`` honours the size asked for only for these. For bzip2 and LZMA it
 # unpacks a whole input block, which can be gigabytes. Office uses neither.
 ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
@@ -57,6 +63,7 @@ class Budget:
         self.output = 0
         self.storages = 0
         self.zip_read = 0
+        self.entries = 0
         self.notes: set[str] = set()
 
     def stop(self, note: str) -> None:
@@ -77,6 +84,11 @@ class Budget:
         self.zip_read += size
         if self.zip_read > MAX_ZIP_READ:
             self.stop("too much compressed data in ZIP parts")
+
+    def charge_entries(self, count: int) -> None:
+        self.entries += count
+        if count > MAX_DIR_ENTRIES or self.entries > MAX_DIR_ENTRIES_TOTAL:
+            self.stop("too many OLE directory entries")
 
     def charge_storage(self) -> None:
         self.storages += 1
@@ -142,6 +154,9 @@ def _install() -> None:
         from oletools import olevba, ppt_parser  # type: ignore[import-untyped]
 
         open_stream = olefile.OleFileIO._open
+        load_fat = olefile.OleFileIO.loadfat
+        load_fat_sect = olefile.OleFileIO.loadfat_sect
+        load_directory = olefile.OleFileIO.loaddirectory
         decompress_vba = olevba.decompress_stream
         extract_mso = olevba.mso_file_extract
         inflate_storage = ppt_parser.iterative_decompress
@@ -158,6 +173,43 @@ def _install() -> None:
             if budget and not known:
                 budget.charge_read(stream.size)
             return stream
+
+        def limited_load_fat(self, header):
+            budget = _budget()
+            # Each is a sector of the file, so there cannot be more of them.
+            # olefile loops over the declared number, up to millions.
+            if budget and self.num_difat_sectors > self.nb_sect:
+                budget.notes.add("an impossible OLE allocation table")
+                raise OSError("more DIFAT sectors than the file holds")
+            return load_fat(self, header)
+
+        def limited_load_fat_sect(self, sect):
+            budget = _budget()
+            if budget is None:
+                return load_fat_sect(self, sect)
+            # olefile's loop, but appending in place (it copies the whole table
+            # for each sector) and stopping once every sector is covered.
+            entries = sect if isinstance(sect, array.array) else self.sect2array(sect)
+            index = None
+            for index in entries:
+                if index in (olefile.ENDOFCHAIN, olefile.FREESECT) or len(self.fat) >= self.nb_sect:
+                    break
+                sector = self.getsect(index)
+                budget.charge_read(len(sector))
+                self.fat.extend(self.sect2array(sector))
+            return index
+
+        def limited_load_directory(self, sect):
+            budget = _budget()
+            if budget:
+                # Follow the chain first: olefile reads it whole, then parses it.
+                per_sector = self.sectorsize // 128
+                count, index = 0, sect
+                while index < len(self.fat) and count <= MAX_DIR_ENTRIES:
+                    count += per_sector
+                    index = self.fat[index]
+                budget.charge_entries(count)
+            return load_directory(self, sect)
 
         def limited_decompress(compressed_container):
             budget = _budget()
@@ -230,6 +282,9 @@ def _install() -> None:
             return data
 
         olefile.OleFileIO._open = limited_open
+        olefile.OleFileIO.loadfat = limited_load_fat
+        olefile.OleFileIO.loadfat_sect = limited_load_fat_sect
+        olefile.OleFileIO.loaddirectory = limited_load_directory
         olevba.decompress_stream = limited_decompress
         olevba.mso_file_extract = limited_mso
         ppt_parser.iterative_decompress = limited_inflate
