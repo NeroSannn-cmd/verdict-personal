@@ -61,10 +61,9 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "src/verdict_api/enrichment/known_good.py" = ["E501"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 asyncio_mode = "auto"
 markers = [
-    "injection: live-LLM prompt-injection regression scan (skipped by default; set RUN_INJECTION_TESTS=1)",
     "eval: live-LLM verdict-accuracy eval over the labeled corpus (skipped by default; set RUN_EVAL_TESTS=1)",
 ]
 # Filter third-party deprecation noise that we don't drive from our code.
