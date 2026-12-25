@@ -158,6 +158,7 @@ async def _stream_and_hash(file: UploadFile) -> tuple[bytes, str, int]:
 def _run_extractors(
     data: bytes,
     file_type: FileType,
+    text: str,
 ) -> tuple[
     object | None,  # PeInfo | None
     object | None,  # OleInfo | None
@@ -219,6 +220,8 @@ def _run_extractors(
             pe=pe_info,
             ole=ole_info,
             pdf=pdf_info,
+            text=text,
+            warnings=errors,
         )
     except Exception as e:  # noqa: BLE001
         logger.warning("analyze: ioc_extract raised: %s", e.__class__.__name__)
@@ -270,9 +273,11 @@ async def analyze(
         )
 
     # 3. Per-type + cross-cutting extractors.
+    text = strings_mod.full_text(data)
     pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors = _run_extractors(
         data,
         file_type,
+        text,
     )
 
     # 4. The file's OWN digests. They join the hashes sent to reputation
@@ -338,7 +343,7 @@ async def analyze(
     # assembly so the triage chain (5b) sees it.
     try:
         lolbas_hits = detect_lolbas(
-            filename=safe_name, pe=pe_info, strings=string_hits
+            filename=safe_name, pe=pe_info, strings=string_hits, text=text
         )
     except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
         logger.warning("analyze: detect_lolbas raised: %s", e.__class__.__name__)

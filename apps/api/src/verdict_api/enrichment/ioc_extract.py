@@ -52,6 +52,7 @@ _RE_DOMAIN = re.compile(
     r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,32}[a-z]{2,63}\b",
     re.IGNORECASE,
 )
+_RE_DOTTED_TOKEN = re.compile(r"[\w.\-]+")
 # Email — strict enough to avoid matching `co@host` in a log line. Local part
 # must have at least one char, TLD at least 2 chars.
 _RE_EMAIL = re.compile(
@@ -194,23 +195,27 @@ _DOMAIN_FILE_EXTENSIONS = frozenset(
     }
 )
 
-# Caps. bumping any of
-# these is a deliberate, separate decision (it widens the prompt + response
-# surface for both pipelines).
-_CAP_IPV4 = 32
-_CAP_IPV6 = 16
-_CAP_URL = 16
-_CAP_HASH = 16
-_CAP_DOMAIN = 32
-_CAP_EMAIL = 16
+# Caps on what a report lists. A cut is recorded as a warning, because decoys
+# that sort first can push a real indicator out of any fixed cap.
+_CAP_IPV4 = 64
+_CAP_IPV6 = 32
+_CAP_URL = 64
+_CAP_HASH = 64
+_CAP_DOMAIN = 128
+_CAP_EMAIL = 32
 
-# Defence-in-depth: the corpus the regexes scan over is bounded. A 25 MB PE
-# is fine for the analysers but if we asked the regex engine to walk 25 MB
-# of text we'd be pushing CPU time. The route hands us strings extracted by
-# the strings analyser (already capped at 2048 hits × 512 chars ≈ 1 MB) plus
-# small structured fields, so this cap is normally not hit — it's the
-# pathological-caller floor.
+# Bound for nested data passed to ``extract_from_alert``.
 _MAX_BLOB_BYTES = 4 * 1024 * 1024
+
+# XML namespace names found in every Office document. They are identifiers,
+# not addresses, and only their owners can serve them.
+_NAMESPACE_PREFIXES = (
+    "http://schemas.openxmlformats.org/",
+    "http://schemas.microsoft.com/",
+    "http://www.w3.org/",
+    "http://purl.org/dc/",
+)
+_NAMESPACE_HOSTS = frozenset({"schemas.openxmlformats.org", "schemas.microsoft.com", "www.w3.org"})
 
 
 # --------------------------------------------------------------------------- #
@@ -268,7 +273,25 @@ def _flatten(payload: Any) -> str:
     return " ".join(parts)
 
 
-def _bundle_from_blob(blob: str) -> IocBundle:
+def _domain_candidates(blob: str) -> set[str]:
+    """Lower-cased domain-shaped matches, found one token at a time.
+
+    Running the domain pattern over the whole blob costs up to 32 label
+    attempts at every position, over 30 s for 25 MB of ``a.a.a.``. No domain is
+    longer than 253 characters, so only the ends of a longer token are read.
+    """
+    found: set[str] = set()
+    for m in _RE_DOTTED_TOKEN.finditer(blob):
+        token = m.group(0)
+        if "." not in token:
+            continue
+        ends = (token,) if len(token) <= 512 else (token[:256], token[-256:])
+        for part in ends:
+            found.update(d.lower() for d in _RE_DOMAIN.findall(part))
+    return found
+
+
+def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle:
     """Run the regex set against a flat string blob and assemble an
     ``IocBundle``. Applies private/noise filters + per-category caps +
     hash-lowercase normalisation."""
@@ -276,40 +299,56 @@ def _bundle_from_blob(blob: str) -> IocBundle:
     if not blob:
         return IocBundle()
 
+    def capped(name: str, values: set[str], cap: int) -> list[str]:
+        if len(values) > cap and warnings is not None:
+            warnings.append(f"ioc_extract: {name} cut to {cap} of {len(values)}")
+        return sorted(values)[:cap]
+
     try:
-        ipv4 = sorted(
+        ipv4 = capped(
+            "ipv4",
             {
                 m for m in _RE_IPV4.findall(blob)
                 if not _is_private_ipv4(m)
                 and not _is_network_or_broadcast_ipv4(m)
-            }
-        )[:_CAP_IPV4]
+            },
+            _CAP_IPV4,
+        )
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.ipv4: %s", e.__class__.__name__)
         ipv4 = []
 
     try:
-        ipv6 = sorted(
-            {m for m in _RE_IPV6.findall(blob) if ":" in m and not _is_noise_ipv6(m)}
-        )[:_CAP_IPV6]
+        ipv6 = capped(
+            "ipv6",
+            {m for m in _RE_IPV6.findall(blob) if ":" in m and not _is_noise_ipv6(m)},
+            _CAP_IPV6,
+        )
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.ipv6: %s", e.__class__.__name__)
         ipv6 = []
 
     try:
-        urls = sorted(set(_RE_URL.findall(blob)))[:_CAP_URL]
+        urls = capped(
+            "urls",
+            {
+                u for u in _RE_URL.findall(blob)
+                if not u.lower().startswith(_NAMESPACE_PREFIXES)
+            },
+            _CAP_URL,
+        )
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.url: %s", e.__class__.__name__)
         urls = []
 
     try:
-        hashes = sorted({h.lower() for h in _RE_HASH.findall(blob)})[:_CAP_HASH]
+        hashes = capped("hashes", {h.lower() for h in _RE_HASH.findall(blob)}, _CAP_HASH)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.hash: %s", e.__class__.__name__)
         hashes = []
 
     try:
-        raw_domains = {d.lower() for d in _RE_DOMAIN.findall(blob)}
+        raw_domains = _domain_candidates(blob)
         # OS-artifact discriminator: recover versioned `.so` bases (`libc.so.6`
         # → `libc.so`) once for the whole blob, then drop shared-library /
         # known-loader shapes that collide with real ccTLDs (`.so` Somalia,
@@ -318,7 +357,7 @@ def _bundle_from_blob(blob: str) -> IocBundle:
         lib_bases = shared_library_bases(blob)
         cleaned: set[str] = set()
         for d in raw_domains:
-            if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE:
+            if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE or d in _NAMESPACE_HOSTS:
                 continue
             # Unambiguous shared library / kernel module shape (`libc.so`,
             # `foo.dylib`, `nf_tables.ko`), a base seen versioned elsewhere in
@@ -361,13 +400,13 @@ def _bundle_from_blob(blob: str) -> IocBundle:
             if _is_likely_noise_domain(stripped):
                 continue
             cleaned.add(stripped)
-        domains = sorted(cleaned)[:_CAP_DOMAIN]
+        domains = capped("domains", cleaned, _CAP_DOMAIN)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.domain: %s", e.__class__.__name__)
         domains = []
 
     try:
-        emails = sorted({e.lower() for e in _RE_EMAIL.findall(blob)})[:_CAP_EMAIL]
+        emails = capped("emails", {e.lower() for e in _RE_EMAIL.findall(blob)}, _CAP_EMAIL)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.email: %s", e.__class__.__name__)
         emails = []
@@ -404,6 +443,8 @@ def extract_from_analysis(
     pe: PeInfo | None = None,
     ole: OleInfo | None = None,
     pdf: PdfInfo | None = None,
+    text: str | None = None,
+    warnings: list[str] | None = None,
 ) -> IocBundle:
     """IOCs from the analyser outputs.
 
@@ -421,9 +462,11 @@ def extract_from_analysis(
     pass; this function is the "turn those strings into typed IOCs" pass.
     """
     parts: list[str] = []
+    if text:
+        parts.append(text)
 
     # 1. Extracted strings — the bulk of the IOC signal in practice.
-    if raw_strings:
+    if raw_strings and not text:
         for s in raw_strings:
             try:
                 parts.append(s.value)
@@ -462,13 +505,9 @@ def extract_from_analysis(
     if not parts:
         return IocBundle()
 
-    # Bound the joined corpus the regex engine sees — extracted strings can
-    # be up to ~1 MB combined; chaining other sources rarely adds much, but
-    # belt-and-braces.
-    blob = " ".join(parts)
-    if len(blob) > _MAX_BLOB_BYTES:
-        blob = blob[:_MAX_BLOB_BYTES]
-    return _bundle_from_blob(blob)
+    # Not truncated: ``text`` is already bounded by the upload size cap, and
+    # cutting it would let padding hide whatever follows.
+    return _bundle_from_blob(" ".join(parts), warnings)
 
 
 # --------------------------------------------------------------------------- #

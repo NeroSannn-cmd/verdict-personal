@@ -111,6 +111,7 @@ def detect_lolbas(
     filename: str | None,
     pe: PeInfo | None,
     strings: list[StringHit],
+    text: str | None = None,
 ) -> list[LolbasHit]:
     """Scan extracted strings + imports + filename for LOLBAS references.
 
@@ -127,8 +128,13 @@ def detect_lolbas(
             for imp in pe.imports:
                 haystacks.append((imp.lower(), "import"))
 
-        for s in strings[:_MAX_STRINGS_SCANNED]:
-            haystacks.append((s.value.lower(), "string"))
+        # ``text`` is everything printable in the file; the listed strings are
+        # only the first few, which padding can fill.
+        if text is not None:
+            haystacks.append((text.lower(), "string"))
+        else:
+            for s in strings[:_MAX_STRINGS_SCANNED]:
+                haystacks.append((s.value.lower(), "string"))
 
         seen: set[tuple[str, str]] = set()
         hits: list[LolbasHit] = []

@@ -78,30 +78,33 @@ def extract(
 
     hits: list[StringHit] = []
     errors: list[str] = []
+    cut = False
 
     try:
         # ASCII pass — finditer is lazy, we stop the moment we hit max_strings.
         for m in _ASCII_RUN.finditer(data):
-            if len(hits) >= max_strings:
-                break
             value_bytes = m.group(0)
             if len(value_bytes) < min_length:
                 continue
+            if len(hits) >= max_strings:
+                cut = True
+                break
             # latin-1 decode is safe: every byte is 0x20..0x7E or 0x09 already.
             value = value_bytes[:max_value].decode("latin-1")
             hits.append(StringHit(value=value, offset=m.start(), encoding="ascii"))
     except Exception as e:  # noqa: BLE001
         errors.append(f"strings.ascii: {e.__class__.__name__}")
 
-    if len(hits) < max_strings:
+    if not cut:
         try:
             for m in _UTF16LE_RUN.finditer(data):
-                if len(hits) >= max_strings:
-                    break
                 value_bytes = m.group(0)
                 # `min_length` is in chars; UTF-16LE chars = 2 bytes.
                 if len(value_bytes) // 2 < min_length:
                     continue
+                if len(hits) >= max_strings:
+                    cut = True
+                    break
                 # Strip the trailing NULs from every other byte, decode latin-1.
                 value = bytes(value_bytes[i] for i in range(0, len(value_bytes), 2))
                 value = value[:max_value].decode("latin-1")
@@ -111,4 +114,19 @@ def extract(
         except Exception as e:  # noqa: BLE001
             errors.append(f"strings.utf16le: {e.__class__.__name__}")
 
+    if cut:
+        errors.append(f"strings: list cut to the first {max_strings}")
+
     return hits, errors
+
+
+# Every byte that cannot be part of an ASCII run becomes a line break.
+_PRINTABLE_ONLY = bytes(b if 0x20 <= b <= 0x7E or b == 0x09 else 0x0A for b in range(256))
+
+
+def full_text(data: bytes) -> str:
+    """All printable text in ``data``, ASCII then UTF-16LE, with no count or
+    length cap. The indicator and LOLBAS scans read this, so padding a file
+    cannot push anything out of their sight."""
+    wide = b"\n".join(m.group(0)[::2] for m in _UTF16LE_RUN.finditer(data))
+    return (data.translate(_PRINTABLE_ONLY) + b"\n" + wide).decode("latin-1")

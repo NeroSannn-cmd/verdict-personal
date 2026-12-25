@@ -203,7 +203,7 @@ def test_ioc_buckets_are_capped():
     pack = build_detection_pack(_result(iocs=IocBundle(domains=many_domains)))
     sigma = next(r for r in pack.rules if r.format == "sigma")
     doc = list(yaml.safe_load_all(sigma.content))[0]
-    assert len(doc["detection"]["selection_domain"]["c-uri|contains"]) <= 50
+    assert len(doc["detection"]["selection_domain"]["c-uri|contains"]) == 128
 
 
 def test_control_chars_and_dupes_are_dropped():

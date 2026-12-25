@@ -49,9 +49,9 @@ logger = logging.getLogger("verdict.detections.build")
 _DETECTABLE_VERDICTS = frozenset({"suspicious", "likely_malicious"})
 
 # Bounds — defence in depth even though IOCs are already extractor-filtered.
-_MAX_PER_BUCKET = 50      # cap each IOC type so a pathological sample can't bloat a rule
+_MAX_PER_BUCKET = 128     # cap each IOC type so a pathological sample can't bloat a rule
 _MAX_VALUE_LEN = 2048     # drop absurdly long single values
-_MAX_YARA_STRINGS = 60    # cap total YARA strings section
+_MAX_YARA_STRINGS = 384   # cap total YARA strings section
 _MAX_CORPUS_STRINGS = 4000    # cap how many extracted strings we scan for markers
 
 _BRAND = "Verdict"
