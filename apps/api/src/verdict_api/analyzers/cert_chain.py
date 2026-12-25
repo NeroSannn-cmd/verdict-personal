@@ -239,6 +239,11 @@ def _leaf_is_code_signing(leaf: Any) -> bool:
     return _CODE_SIGNING_EKU in oids or _ANY_EKU in oids
 
 
+# A real signature embeds under ten certificates. Each one tried costs a
+# signature check, and thousands sharing a name took over 10 s per chain step.
+_MAX_EMBEDDED_CERTS = 64
+
+
 def _issued_by_any(child: Any, candidates: tuple[Any, ...]) -> Any | None:
     """Return the first candidate that cryptographically issued ``child``.
 
@@ -288,7 +293,7 @@ def validate_chain(leaf: Any, embedded_certs: list[Any] | tuple[Any, ...] = ()) 
     # eligible issuers; the leaf itself is excluded.
     leaf_fp = _fingerprint(leaf)
     inter_by_subject: dict[bytes, list[Any]] = {}
-    for cert in embedded_certs:
+    for cert in embedded_certs[:_MAX_EMBEDDED_CERTS]:
         if _fingerprint(cert) == leaf_fp:
             continue
         if not _is_ca(cert):
