@@ -1,23 +1,8 @@
 """Pins a per-call ``timeout=`` on every Anthropic ``messages.create`` site.
 
-Why pin this in a test:
-   Each Anthropic client in this codebase is constructed with
-   ``max_retries=8`` (bumped from the SDK default of 2 on 2026-05-15 to ride
-   out 529 OverloadedError bursts). The SDK's *default* per-attempt request
-   timeout is ~600s. 8 retries x 600s means a single hung Anthropic call can
-   keep an asyncio task pending — and pin its HTTPX connection — for the
-   better part of an hour. On a multi-user deployment that connection
-   exhaustion cascades into stalled requests for *other* users.
-
-   ``analyze_chain.py`` bounded this from the start (8s Haiku / 40s Sonnet),
-   but ``correlation/pipeline.py`` defined ``_SONNET_TIMEOUT_SECS`` and never
-   wired it into the call, and ``routes/alerts.py`` had no timeout at all.
-   Both were closed 2026-05-30 (Agent 3 pre-push finding). This test fails
-   loud if any future ``messages.create`` site forgets the timeout again.
-
-These tests inspect the module source symbolically (parse the AST) rather
-than executing any LLM call — no Anthropic key, no network, no live SDK
-needed to run them.
+The SDK default is about 600s per attempt, so one hung call with retries can
+pin a task and its connection for a very long time. These tests parse the
+module source (AST); no key, network or live call is needed.
 """
 
 from __future__ import annotations
@@ -26,9 +11,8 @@ import ast
 import inspect
 from types import ModuleType
 
-from verdict_api.correlation import pipeline as pipeline_module
 from verdict_api.llm import analyze_chain as analyze_chain_module
-from verdict_api.routes import alerts as alerts_module
+from verdict_api.llm import investigate as investigate_module
 
 # Upper bound for any per-call timeout. A request that legitimately needs
 # longer than this is a design smell — split it or stream it. 60s is well
@@ -39,8 +23,6 @@ _MAX_ACCEPTABLE_TIMEOUT_SECS = 60
 # call must carry a bounded `timeout=` kwarg.
 _LLM_MODULES: list[ModuleType] = [
     analyze_chain_module,
-    pipeline_module,
-    alerts_module,
 ]
 
 
@@ -130,8 +112,7 @@ def test_module_timeout_constants_are_bounded() -> None:
     bounded = {
         "analyze_chain._HAIKU_TIMEOUT_SECS": analyze_chain_module._HAIKU_TIMEOUT_SECS,
         "analyze_chain._SONNET_TIMEOUT_SECS": analyze_chain_module._SONNET_TIMEOUT_SECS,
-        "pipeline._SONNET_TIMEOUT_SECS": pipeline_module._SONNET_TIMEOUT_SECS,
-        "alerts._HAIKU_TIMEOUT_SECS": alerts_module._HAIKU_TIMEOUT_SECS,
+        "investigate._INVESTIGATE_TIMEOUT_SECS": investigate_module._INVESTIGATE_TIMEOUT_SECS,
     }
     for name, value in bounded.items():
         assert isinstance(value, (int, float)), f"{name} must be numeric"
@@ -141,3 +122,10 @@ def test_module_timeout_constants_are_bounded() -> None:
             "defeats the purpose — a hung call x max_retries=8 stalls a "
             "worker. See the rationale comment at each call site."
         )
+
+
+def test_investigate_loop_sets_timeout() -> None:
+    """The investigation loop passes its arguments as a dict, so check that."""
+    src = inspect.getsource(investigate_module)
+    assert '"timeout": _INVESTIGATE_TIMEOUT_SECS' in src
+    assert "client.messages.create(**kw)" in src

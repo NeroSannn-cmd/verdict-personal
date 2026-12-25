@@ -89,11 +89,7 @@ _SONNET_MAX_TOKENS = 1400
 _HAIKU_TIMEOUT_SECS = 8.0
 _SONNET_TIMEOUT_SECS = 40.0
 
-# Module-level Anthropic client. Lazy-initialised on first call. Three separate
-# clients across alerts.py / correlation/pipeline.py / analyze_chain.py is
-# wasteful (three HTTPX pools) but cheap in absolute terms; consolidation is a
-# follow-up not on the critical path for #19.
-_anthropic_client: Any = None
+# Module-level Anthropic client. Lazy-initialised on first call. _anthropic_client: Any = None
 
 # --------------------------------------------------------------------------- #
 # System prompts
@@ -1552,7 +1548,6 @@ async def run_analyze_chain(
     # about a byte-for-byte known file, and asking would only introduce
     # variance into a known-correct answer. Cost/latency are zero by construction.
     if result.trusted_os_binary:
-        telemetry.record_skipped(_HAIKU_MODEL, "analyze_triage")
         return LlmVerdict(
             label="clean",
             confidence=0.99,
@@ -1569,18 +1564,15 @@ async def run_analyze_chain(
 
     # Skip-1: API key unset (dev/test path). Matches the pre-#19 contract.
     if not settings.anthropic_api_key:
-        telemetry.record_skipped(_HAIKU_MODEL, "analyze_triage")
         return None
 
     # Skip-2: SDK missing. Treat as "no LLM available" — same as no key.
     client = _get_client()
     if client is None:
-        telemetry.record_skipped(_HAIKU_MODEL, "analyze_triage")
         return None
 
     # Skip-3: extractors found nothing. Don't burn tokens classifying air.
     if _extraction_is_empty(result):
-        telemetry.record_skipped(_HAIKU_MODEL, "analyze_triage")
         return LlmVerdict(
             label="unknown",
             confidence=0.0,

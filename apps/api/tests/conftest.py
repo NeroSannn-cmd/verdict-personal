@@ -18,7 +18,7 @@ exactly once per process).
 Two singletons leak this way:
 
 - `verdict_api.db.pool._pool` (psycopg ConnectionPool)
-- `verdict_api.correlation.pipeline._anthropic_client` (AsyncAnthropic)
+- `verdict_api.llm.analyze_chain._anthropic_client` (AsyncAnthropic)
 
 Both get nulled out at MODULE boundaries below — see the fixture docstring
 for why module-scope and not function-scope. Within a module the singletons
@@ -117,22 +117,7 @@ def _null_out_singletons() -> None:
     except ImportError:
         pass
 
-    # AsyncAnthropic client — just drop the reference; SDK has no close().
-    try:
-        from verdict_api.correlation import pipeline as _pipeline_mod
-
-        _pipeline_mod._anthropic_client = None
-    except ImportError:
-        pass
-
-    # Same shape for the alerts-route and analyze-chain singletons.
-    try:
-        from verdict_api.routes import alerts as _alerts_mod
-
-        _alerts_mod._anthropic_client = None
-    except ImportError:
-        pass
-
+    # AsyncAnthropic client: drop the reference; the SDK has no close().
     try:
         from verdict_api.llm import analyze_chain as _chain_mod
 

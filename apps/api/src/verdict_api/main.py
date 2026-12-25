@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import logging
 import sys
 from contextlib import asynccontextmanager
@@ -20,18 +19,7 @@ from verdict_api import __version__
 from verdict_api.config import assert_safe_for_production, settings
 from verdict_api.db.pool import probe_pool
 from verdict_api.middleware import BodySizeLimitMiddleware, StripFingerprintHeadersMiddleware
-from verdict_api.routes import (
-    alerts,
-    analyze,
-    dashboard,
-    detections,
-    feedback,
-    health,
-    me,
-    metrics,
-    reports,
-    stream,
-)
+from verdict_api.routes import analyze, detections, health
 
 # Fail-fast in production if secrets/auth tokens are missing or still pinned to
 # testbed defaults. No-op in development/test/staging. See
@@ -100,24 +88,7 @@ async def lifespan(app: FastAPI):
             err,
         )
 
-    # Background retention cleanup. pg_cron is unavailable on Neon's managed
-    # `postgres` DB (our role can't CREATE EXTENSION there), so the always-on
-    # API runs the migrations' cleanup_*() functions on an interval itself —
-    # deduplicated across Fly machines via a Postgres advisory lock, fail-open.
-    # Only meaningful when a DB is configured (no-op in dev/test).
-    cleanup_task: asyncio.Task | None = None
-    if settings.database_url:
-        from verdict_api.db.cleanup import cleanup_loop
-
-        cleanup_task = asyncio.create_task(cleanup_loop())
-
-    try:
-        yield
-    finally:
-        if cleanup_task is not None:
-            cleanup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await cleanup_task
+    yield
 
 
 # Disable interactive API docs in production. /docs + /redoc + /openapi.json
@@ -159,45 +130,16 @@ app.add_middleware(StripFingerprintHeadersMiddleware)
 
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Catch-all for unhandled exceptions (the 500 path).
-
-    Three jobs, in order of importance:
-      1. Always return a clean, generic 500 to the caller — never leak a
-         stack trace or internal detail (a security property: the trace goes
-         to logs + the sink, not the wire).
-      2. Log the full traceback so it's in ``fly logs``.
-      3. Best-effort persist a row to ``error_events`` keyed by a short
-         ``error_id`` we also hand back to the caller, so a beta tester can
-         quote the id and we can pull the exact failure.
-
-    This handler does NOT fire for HTTPException (401/404/429/…): those carry
-    a more specific handler and are normal control flow, not errors. The sink
-    write is fail-open — a persistence failure must never turn one 500 into
-    two.
-    """
+    """Return a generic 500 with an id; the traceback goes to the log only."""
     error_id = uuid.uuid4().hex
     _verdict_logger.error(
-        "unhandled error %s on %s %s: %s",
+        "unhandled error %s on %s %r: %s",
         error_id,
         request.method,
         request.url.path,
-        exc,
+        type(exc).__name__,
         exc_info=True,
     )
-    try:
-        from verdict_api.db.errors import record_error_event
-
-        await record_error_event(
-            error_id=error_id,
-            method=request.method,
-            path=request.url.path,
-            status=500,
-            exc_type=type(exc).__name__,
-            exc_message=str(exc),
-            env=settings.environment,
-        )
-    except Exception:  # noqa: BLE001 — never let the sink mask the original 500
-        _verdict_logger.warning("error sink call raised for %s (swallowed)", error_id)
     return JSONResponse(
         status_code=500,
         content={"detail": "internal server error", "error_id": error_id},
@@ -205,12 +147,5 @@ async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSON
 
 
 app.include_router(health.router)
-app.include_router(metrics.router)
 app.include_router(analyze.router)
 app.include_router(detections.router)
-app.include_router(alerts.router)
-app.include_router(reports.router)
-app.include_router(stream.router)
-app.include_router(dashboard.router)
-app.include_router(me.router)
-app.include_router(feedback.router)
