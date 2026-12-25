@@ -6,6 +6,9 @@
 | 2026-12-25 | Stay on Node 24 | Downgrade to Node 22 | Already installed. Risk: the web app may only have been tested on 22 |
 | 2026-12-25 | Leave `infra/testbed` until Phase 6 | Copy it now | It has default lab passwords and Phase 6 may be cut |
 | 2026-12-25 | Carry over the old security rules, but never push automatically | Adopt the old CLAUDE.md as is | Its deploy and collaboration routines describe a hosted product that no longer exists |
+| 2026-12-25 | One community source alone caps at "suspicious" in code. Two sources, a curated hit, a static red flag or a LOLBAS reference let "likely malicious" stand | Leave it to the prompt | File contents reach the model, so a rule the model can be talked out of is not a rule |
+| 2026-12-25 | Any non-padding bytes in the certificate table mean "not verified" | Tolerate vendor extras | Those bytes are unsigned. Cost: 1 of 519 real files loses its signed status (it is not marked malicious for that) |
+| 2026-12-25 | Skip the macro scan above 16 MiB per embedded part, 32 MiB in total | No limit | The parser loads each part into memory. The report says the scan was skipped |
 
 ## Open (decide in Phase 1)
 - Report storage without Postgres. Proposed: a small SQLite store.

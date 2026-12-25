@@ -4,8 +4,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 // <ClerkProvider> so Clerk's client components (<UserButton/>, the
 // sign-in/up widgets) have context. Pages outside this group
 // ((public)/, app/page.tsx) do NOT get Clerk context and stay
-// statically classifiable for R2 ISR caching. See
-// for the perf rationale.
+// statically classifiable for R2 ISR caching.
 //
 // The persistent signed-in nav used to live here as a `position: fixed`
 // top-right header (Analyze | Reports | Account + UserButton). That

@@ -25,3 +25,15 @@ __pycache__/
 .turbo/
 next-env.d.ts
 *.log
+
+# Other places secrets or user data land
+*.env
+!.env.example
+.envrc
+.dev.vars*
+.wrangler/
+*.key
+*.pfx
+*.p12
+*.db
+*.sqlite*
