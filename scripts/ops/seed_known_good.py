@@ -8,10 +8,8 @@ Trust gates applied to every candidate before it is allowed into the seed:
 
   1. **Canonical path** — read only from ``C:\\Windows\\System32`` (or the
      ``%SystemRoot%`` equivalent). We never hash an arbitrary file.
-  2. **Absent from the CTI malicious mirror** — the candidate's
-     sha256 is looked up against ``cti.iocs`` using the SAME code path the live
-     analyzer uses (``enrichment.cti.lookup_iocs``). A hash that is known-bad is
-     refused — never whitelisted.
+  2. **Clean reference machine** — no threat-intel feed is checked, so run
+     this only on a machine you have reason to trust.
   3. **Provenance recorded** — OS build + embedded Authenticode signer CN (None
      for catalog-signed binaries, which is normal and expected).
 
@@ -20,20 +18,17 @@ this script exists so the beta has correct positive trust for the handful of
 binaries that actually come up (e.g. the real ``cmd.exe``), with zero false
 trust for anything else.
 
-Run (from repo root), with the api venv so deps + DATABASE_URL resolve:
+Run from the repo root:
 
-    PYTHONUTF8=1 PYTHONIOENCODING=utf-8 \\
-      apps/api/.venv/Scripts/python.exe scripts/ops/seed_known_good.py
+    uv run --directory apps/api python ../../scripts/ops/seed_known_good.py
 
 Add ``--write`` to splice the result into known_good.py; without it the script
 prints the generated block and a per-candidate report to stdout only (dry run).
-Read-only against the DB either way.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import hashlib
 import os
 import sys
@@ -41,7 +36,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_SRC = REPO_ROOT / "apps" / "api" / "src"
-API_ENV = REPO_ROOT / "apps" / "api" / ".env"
 KNOWN_GOOD_PY = API_SRC / "verdict_api" / "enrichment" / "known_good.py"
 
 SEED_START = "    # <<< SEED_START >>>"
@@ -78,17 +72,6 @@ CANDIDATE_NAMES = [
 ]
 
 
-def _load_env() -> None:
-    """Load apps/api/.env into the environment so DATABASE_URL resolves the
-    same way the running API does. Never prints any value."""
-    try:
-        from dotenv import load_dotenv
-    except Exception:  # noqa: BLE001
-        return
-    if API_ENV.exists():
-        load_dotenv(API_ENV)
-
-
 def _candidate_paths() -> list[Path]:
     system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
     system32 = system_root / "System32"
@@ -100,24 +83,7 @@ def _candidate_paths() -> list[Path]:
     return paths
 
 
-async def _absent_from_cti(sha256: str) -> bool | None:
-    """True if sha256 is NOT in the CTI malicious mirror; False if it IS;
-    None if the DB is unreachable (treated as a HARD skip — we won't seed a
-    hash we couldn't clear)."""
-    from verdict_api.db.pool import get_pool
-    from verdict_api.enrichment.cti import lookup_iocs
-
-    pool = await get_pool()
-    if pool is None:
-        return None
-    try:
-        matches = await lookup_iocs({"hashes": [sha256]})
-    except Exception:  # noqa: BLE001
-        return None
-    return len(matches) == 0
-
-
-async def main() -> int:
+def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--write",
@@ -126,7 +92,6 @@ async def main() -> int:
     )
     args = ap.parse_args()
 
-    _load_env()
     sys.path.insert(0, str(API_SRC))
 
     from verdict_api.analyzers import authenticode as ac
@@ -150,20 +115,6 @@ async def main() -> int:
 
         sha = hashlib.sha256(data).hexdigest()
         sig = ac.inspect_bytes(data)
-
-        cti_clear = await _absent_from_cti(sha)
-        if cti_clear is None:
-            report.append(
-                f"  SKIP  {name:18s} CTI unreachable — refusing to seed "
-                "(cannot clear hash)"
-            )
-            continue
-        if cti_clear is False:
-            report.append(
-                f"  REFUSE {name:17s} sha256 IS IN the CTI malicious mirror — "
-                "NOT whitelisting"
-            )
-            continue
 
         entries[sha] = {
             "name": name,
@@ -231,4 +182,4 @@ def _splice(block: str) -> None:
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(main())

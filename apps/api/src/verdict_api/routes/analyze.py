@@ -28,10 +28,8 @@ from verdict_api.analyzers import pe as pe_mod
 from verdict_api.analyzers import strings as strings_mod
 from verdict_api.analyzers import yara_scan
 from verdict_api.enrichment import known_good
-from verdict_api.enrichment.cti import lookup_iocs
 from verdict_api.enrichment.ioc_describe import describe_iocs
 from verdict_api.enrichment.ioc_extract import (
-    bundle_to_legacy_dict,
     classify_ioc_contexts,
     extract_from_analysis,
 )
@@ -46,7 +44,6 @@ from verdict_api.llm.analyze_chain import run_analyze_chain
 from verdict_api.ratelimit import enforce_analyze_rate_limit
 from verdict_api.schemas.analysis import (
     AnalysisResult,
-    CtiHit,
     FileType,
     IocBundle,
     is_valid_content_type,
@@ -128,25 +125,6 @@ def _safe_filename(raw: str | None) -> str | None:
     return trimmed[:_FILENAME_CAP]
 
 
-def _file_hash_flagged_malicious(
-    file_hashes: set[str], cti_hits: list[CtiHit]
-) -> bool:
-    """True if any of the uploaded file's OWN hashes appears in the CTI feed.
-
-    Defensive guard on the known-good trust grant: "CTI is ground truth" must
-    win over the allowlist. As of 2026-06-18 the pipeline DOES look up the
-    file's own md5/sha1/sha256 against the feed (see the self-hash lookup in
-    the route), so an entry that is simultaneously allowlisted AND known-bad
-    must NOT be trusted — this guard is now load-bearing, not just belt-and-
-    braces. ``file_hashes`` is the lowercased set of the file's own digests;
-    compared case-insensitively against the hash-typed CTI hits only.
-    """
-    return any(
-        h.ioc_type in ("md5", "sha1", "sha256") and h.value.lower() in file_hashes
-        for h in cti_hits
-    )
-
-
 async def _stream_and_hash(file: UploadFile) -> tuple[bytes, str, int]:
     """Stream the upload, computing sha256 and enforcing the size cap.
 
@@ -195,8 +173,7 @@ def _run_extractors(
       - pdf               → pdf.analyze
       - macho/elf/zip/script/text/unknown → no per-type extractor
 
-    Strings + YARA + IOC always run. CTI lookup happens after this returns
-    because it's async.
+    Strings + YARA + IOC always run.
     """
     errors: list[str] = []
     pe_info = None
@@ -258,36 +235,6 @@ def _run_extractors(
     return pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors
 
 
-async def _cti_lookup(iocs: IocBundle) -> tuple[list[CtiHit], list[str]]:
-    """CTI feed lookup against the CTI mirror.
-
-    Returns (hits, errors). The cti module is best-effort and never raises,
-    so the error list is empty in practice — kept as a return slot to match
-    the extractor contract and surface future-mode failures cleanly.
-    """
-    legacy = bundle_to_legacy_dict(iocs)
-    try:
-        matches = await lookup_iocs(legacy)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("analyze: cti.lookup_iocs raised: %s", e.__class__.__name__)
-        return [], [f"cti: {e.__class__.__name__}"]
-
-    hits = [
-        CtiHit(
-            ioc_type=m.ioc_type,
-            value=m.value,
-            confidence=m.confidence,
-            malware_family=m.malware_family,
-            attack_type=m.attack_type,
-            tags=list(m.tags),
-            last_seen=m.last_seen,
-            source=m.source,
-        )
-        for m in matches
-    ]
-    return hits, []
-
-
 # --------------------------------------------------------------------------- #
 # Route                                                                       #
 # --------------------------------------------------------------------------- #
@@ -326,21 +273,14 @@ async def analyze(
         file_type,
     )
 
-    # 4. CTI lookup. As of 2026-06-18 we also look up the file's OWN digests
-    # (sha256 already in hand; md5/sha1 are cheap over the already-buffered
-    # bytes) — a sample whose own hash is known-bad is the strongest possible
-    # signal, the mirror image of the known-good short-circuit. The file hashes
-    # are merged into the bundle passed to the intel lookups ONLY; the displayed
-    # ``iocs`` stay unchanged so the report's IOC table keeps listing only
-    # *extracted* indicators, not the file's own digest.
-    file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 — identity digest only
-    file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 — identity digest only
-    file_hashes = {sha.lower(), file_md5, file_sha1}
+    # 4. The file's OWN digests. They join the hashes sent to reputation
+    # lookups only; the displayed ``iocs`` keep listing extracted indicators.
+    # No threat-intel feed is consulted (``threat_feed_checked`` is False).
+    file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - identity digest only
+    file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 - identity digest only
     intel_iocs = iocs.model_copy(
-        update={"hashes": list({*(h.lower() for h in iocs.hashes), *file_hashes})}
+        update={"hashes": list({*(h.lower() for h in iocs.hashes), sha, file_md5, file_sha1})}
     )
-    cti_hits, cti_errs = await _cti_lookup(intel_iocs)
-    errors.extend(cti_errs)
 
     # 4b. Per-IOC descriptors ("what it is / what it's used for"). Deterministic,
     # near-zero cost — built from OS-artifact + CTI + self-evaluated-context +
@@ -351,7 +291,7 @@ async def analyze(
     # never 500 a scan.
     try:
         ioc_contexts = classify_ioc_contexts(iocs, string_hits)
-        ioc_descriptors = describe_iocs(iocs, cti_hits, ioc_contexts)
+        ioc_descriptors = describe_iocs(iocs, [], ioc_contexts)
     except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
         logger.warning("analyze: describe_iocs raised: %s", e.__class__.__name__)
         ioc_descriptors = {}
@@ -375,17 +315,11 @@ async def analyze(
 
     # 4c. Known-good OS-binary trust anchor. An exact sha256 match against the
     # curated allowlist (enrichment.known_good) is the ONE signal that grants a
-    # clean verdict without the LLM — it's unforgeable (the upload is byte-for-
-    # byte a file we verified, e.g. the real cmd.exe). Guarded by a defensive
-    # CTI override: if the file's OWN hash somehow appears in the malicious
-    # mirror, we refuse the trust grant and let the normal chain run. (Seed
-    # entries are CTI-cleared at seed time, and the file hash isn't currently
-    # CTI-looked-up, so this is belt-and-braces — but "CTI is ground truth"
-    # must hold even if a future change starts looking up the file hash.)
+    # clean verdict without the model: the upload is byte-for-byte a known file.
     trusted_os_binary = False
     trust_reason: str | None = None
     kg = known_good.lookup(sha)
-    if kg is not None and not _file_hash_flagged_malicious(file_hashes, cti_hits):
+    if kg is not None:
         trusted_os_binary = True
         signer_note = f", signed “{kg.signer}”" if kg.signer else ""
         trust_reason = (
@@ -418,7 +352,7 @@ async def analyze(
     # presentational miss can never 500 a scan.
     try:
         related_indicators = build_related_indicators(
-            cti_hits=cti_hits,
+            cti_hits=[],
             ioc_reputation=ioc_reputation,
             extracted=iocs,
             self_sha256=sha,
@@ -445,7 +379,6 @@ async def analyze(
         strings=string_hits,
         iocs=iocs,
         yara_hits=yara_hits,
-        cti_hits=cti_hits,
         ioc_descriptors=ioc_descriptors,
         ioc_reputation=ioc_reputation,
         reputation_checked=reputation_checked,

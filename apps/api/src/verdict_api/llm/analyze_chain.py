@@ -45,6 +45,7 @@ from verdict_api.config import settings
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
 from verdict_api.llm._prompt_safety import (
+    NO_FEED_NOTICE,
     UNTRUSTED_TAG_CONTRACT,
     wrap_untrusted,
 )
@@ -125,11 +126,11 @@ _TRIAGE_FEW_SHOT_EXAMPLES = (
     "  Input shape: PDF, /AA + /OpenAction in keywords (PDFs with form fields "
     "have these), no /JS, no /Launch, no /EmbeddedFile, ~10-30 pages. IOCs: "
     "2-4 contact-context emails/domains (e.g. team email, company website). "
-    "No CTI hits, no YARA hits.\n"
+    "No YARA hits.\n"
     "  Correct verdict: {\"label\":\"clean\",\"confidence\":0.85,"
     "\"summary\":\"PDF with form-action keywords typical of business documents; "
-    "extracted IOCs match contact-information context with zero threat-intel "
-    "hits.\"}\n\n"
+    "extracted IOCs match contact-information context and nothing executes."
+    "\"}\n\n"
     "EXAMPLE B — WEAPONISED PDF (verdict: likely_malicious)\n"
     "  Input shape: PDF, /JS + /OpenAction + /Launch + /JBIG2Decode in keywords, "
     "embedded JS object detected, multiple obfuscated strings, suspicious-pattern "
@@ -144,30 +145,29 @@ _TRIAGE_FEW_SHOT_EXAMPLES = (
     "execution structure. IOCs context = neutral or contact.\n"
     "  Correct verdict: {\"label\":\"clean\",\"confidence\":0.8,"
     "\"summary\":\"Technical document with network references in architecture "
-    "context; no executable code paths and zero CTI hits.\"}\n\n"
+    "context; no executable code paths.\"}\n\n"
     "EXAMPLE D — UNSIGNED PACKER PE (verdict: suspicious)\n"
     "  Input shape: PE binary, unsigned, high-entropy section (>7.0), "
-    "suspicious imports like VirtualAlloc + CreateRemoteThread, no CTI hits "
-    "yet (novel sample), no YARA hits yet.\n"
+    "suspicious imports like VirtualAlloc + CreateRemoteThread, no YARA hits.\n"
     "  Correct verdict: {\"label\":\"suspicious\",\"confidence\":0.7,"
     "\"summary\":\"Unsigned PE with packer-shaped entropy and code-injection "
-    "API surface; novel sample without CTI/YARA corroboration.\"}\n\n"
+    "API surface; no YARA corroboration.\"}\n\n"
     "EXAMPLE E — REPUTABLY-SIGNED INSTALLER (verdict: clean)\n"
     "  Input shape: PE installer, pe.signature_verified=true, "
     "pe.signature_trust_tier=reputably_signed (Authenticode chain built to a "
     "PUBLIC code-signing root; vendor not on our curated allowlist), "
     "installer-typical imports, max_section_entropy < 7.0 (no packed section), "
-    "no YARA hits, no curated CTI hit on its hash, at most a lone advisory "
+    "no YARA hits, at most a lone advisory "
     "community pulse. No code-injection import pair.\n"
     "  Correct verdict: {\"label\":\"clean\",\"confidence\":0.8,"
     "\"summary\":\"Installer with a cryptographically-verified Authenticode "
     "signature chaining to a public code-signing root; no packing, no "
-    "code-injection surface, and no curated threat-intel hit.\"}\n\n"
+    "code-injection surface.\"}\n\n"
     "EXAMPLE F — REPUTABLY-SIGNED PACKED INSTALLER (verdict: clean, lower conf)\n"
     "  Input shape: PE installer, pe.signature_verified=true, "
     "pe.signature_trust_tier=reputably_signed, ONE packed / high-entropy section "
-    "(max_section_entropy >= 7.0) but NO code-injection import pair, no YARA, no "
-    "curated CTI hit, no multi-source community consensus. This is the normal "
+    "(max_section_entropy >= 7.0) but NO code-injection import pair, no YARA, "
+    "no multi-source community consensus. This is the normal "
     "shape of an NSIS / Inno / electron-builder installer.\n"
     "  Correct verdict: {\"label\":\"clean\",\"confidence\":0.6,"
     "\"summary\":\"Reputably-signed installer chaining to a public code-signing "
@@ -191,9 +191,7 @@ _TRIAGE_BASE_RATES = (
     "is benign-shaped. Only the combination escalates.\n"
     "  - Email addresses and domains extracted from documents are USUALLY "
     "contact information unless they appear in malware-operational context.\n"
-    "  - Zero CTI hits across the curated CTI feed is strong negative "
-    "evidence — real malware infrastructure almost always has at least one "
-    "hit within 6 months of activity. Use this to de-escalate.\n"
+
 )
 
 _TRIAGE_HARD_RULES = (
@@ -202,7 +200,8 @@ _TRIAGE_HARD_RULES = (
     "(pdf, ole, ooxml, script, text, zip). For those: if there is NO "
     "execution-capable structure (no macros, no embedded JS, no /Launch, no "
     "/EmbeddedFile with executable extension, no auto-execute trigger) AND no "
-    "CTI hits AND no YARA hits — verdict MUST be 'clean'. IOCs alone without "
+    "YARA hits AND no malware-context IOC AND no reputation source calls "
+    "anything malicious — verdict MUST be 'clean'. IOCs alone without "
     "execution context do not justify 'suspicious'.\n"
     "  1a. THIS RULE DOES NOT APPLY WHEN native_executable=true (pe, elf, "
     "macho). A native executable IS execution-capable by definition — that is "
@@ -223,7 +222,7 @@ _TRIAGE_HARD_RULES = (
     "analysis), not reassuring — floor it at 'suspicious'. A driver "
     "(is_driver=true) carrying ANY suspicious kernel import is at least "
     "'suspicious' and, with a second signal (packing, impersonation, a LOLBAS "
-    "TTP, or a CTI/YARA hit), 'likely_malicious'.\n"
+    "TTP, or a YARA hit), 'likely_malicious'.\n"
     "  2. IOCs with context='contact' contribute ZERO to the suspicion score. "
     "A document containing the uploader's own contact info OR an external "
     "party's business contact details is not, by virtue of that, malicious. "
@@ -232,15 +231,14 @@ _TRIAGE_HARD_RULES = (
     "  3. IOCs with context='malware' are HIGH-WEIGHT — they survived a "
     "filter that looks for adjacent C2/beacon/exfil/shellcode terminology. "
     "A single one of these is strong signal.\n"
-    "  4. A CTI hit OVERRIDES context: if 'example.com' is in the CTI feed "
-    "as a known C2, its 'contact' context doesn't save it. CTI is ground "
-    "truth.\n"
+    "  4. A cti_hits entry, when present, is a curated match and OVERRIDES "
+    "context: a 'contact' label does not save that indicator.\n"
     "  5. 'suspicious' (vs 'clean' or 'likely_malicious') requires AT LEAST "
     "ONE of: an execution-capable structure, a YARA hit, a malware-context "
-    "IOC, OR a CTI hit. If none — output 'clean'.\n"
+    "IOC, OR a malicious reputation result. If none — output 'clean'.\n"
     "  6. 'likely_malicious' requires AT LEAST TWO independent signals "
-    "(execution structure + malware-context IOC; OR YARA + CTI; OR "
-    "execution structure + CTI; etc). One signal alone = 'suspicious' at "
+    "(execution structure + malware-context IOC; OR execution structure "
+    "+ YARA; etc). One signal alone = 'suspicious' at "
     "most.\n"
     "  7. If system_name_impersonation is NOT 'none', the file is masquerading "
     "as a core OS binary (its name matches a real Windows system binary but its "
@@ -251,8 +249,8 @@ _TRIAGE_HARD_RULES = (
     "is itself the TWO independent signals rule 6 requires → 'likely_malicious'."
     "\n"
     "  8. file_hash_known_bad=true means the sample's OWN content hash is "
-    "recorded as known-bad in a CURATED, first-party-grade threat-intel feed "
-    "(our curated CTI, NOT a community/OSINT reputation pulse). This is "
+    "recorded as known-bad by a CURATED, first-party-grade source (NOT "
+    "a community/OSINT reputation pulse). This is "
     "GROUND TRUTH about THIS EXACT FILE (not an extracted indicator) and "
     "OVERRIDES every other consideration — verdict MUST be 'likely_malicious' "
     "with high confidence (>=0.9). Nothing (a missing import table, a clean "
@@ -291,9 +289,9 @@ _TRIAGE_HARD_RULES = (
     "heuristic signals (packing, imports, LOLBAS, entropy, impersonation) alone. "
     "Distinguish this from the legacy signed=true / signer fields, which are a "
     "CLAIMED, unverified signature and grant NO trust. The ONE override: "
-    "file_hash_known_bad=true (a curated-CTI known-bad match on this exact hash) "
+    "file_hash_known_bad=true (a curated known-bad match on this exact hash) "
     "— a trusted publisher can ship a compromised build, but that is a "
-    "curated-CTI-grade claim, not OSINT, so it still convicts.\n"
+    "curated-grade claim, not OSINT, so it still convicts.\n"
     "  10a. REPUTABLY-SIGNED SOFT CAP (the GENERAL signed-software rule). If "
     "pe.signature_verified=true AND pe.signature_trust_tier=reputably_signed, the "
     "Authenticode signature was CRYPTOGRAPHICALLY verified AND its cert chains to "
@@ -336,6 +334,7 @@ _TRIAGE_SYSTEM_PROMPT = (
     "likely_malicious, suspicious, clean, or unknown — with calibrated "
     "confidence and a one-sentence rationale.\n\n"
     f"{UNTRUSTED_TAG_CONTRACT}\n\n"
+    f"{NO_FEED_NOTICE}\n\n"
     f"{_TRIAGE_BASE_RATES}\n"
     f"{_TRIAGE_HARD_RULES}\n"
     f"{_TRIAGE_FEW_SHOT_EXAMPLES}\n"
@@ -348,10 +347,12 @@ _TRIAGE_SYSTEM_PROMPT = (
 )
 
 _ENRICH_SYSTEM_PROMPT = (
-    "You are Verdict's IOC enrichment analyst. Given a list of IOCs and CTI "
-    "feed hits from a malware sample, produce a 2-3 sentence narrative linking "
-    "the IOCs to known malware families, infrastructure, or attack patterns — "
-    "but only where the CTI evidence supports it. Do not invent attribution.\n\n"
+    "You are Verdict's IOC enrichment analyst. Given the IOCs and any "
+    "reputation results from a sample, produce a 2-3 sentence narrative linking "
+    "the IOCs to known malware families, infrastructure, or attack patterns, "
+    "but only where the supplied results support it. Do not invent "
+    "attribution.\n\n"
+    f"{NO_FEED_NOTICE}\n\n"
     f"{UNTRUSTED_TAG_CONTRACT}"
 )
 
@@ -370,7 +371,7 @@ _REPORT_SYSTEM_PROMPT = (
     "  `## Behavioral Observations` — capabilities or actions the sample's "
     "structure implies (only if evidence supports it).\n"
     "  `## Attribution` — threat-actor / malware-family links, ONLY where the "
-    "CTI enrichment explicitly supports them. Never invent attribution.\n"
+    "supplied reputation results explicitly support them. Never invent attribution.\n"
     "  `## Recommended Actions` — 2-5 concrete next steps for the analyst. "
     "ALWAYS include this section, even for a clean verdict (e.g. 'no action "
     "required; retain for records').\n\n"
@@ -386,6 +387,7 @@ _REPORT_SYSTEM_PROMPT = (
     "finished sentence.\n"
     "  3. Ground every claim in the triage classification, the IOCs, and the "
     "enrichment narrative provided. Do not speculate beyond the evidence.\n\n"
+    f"{NO_FEED_NOTICE}\n\n"
     f"{UNTRUSTED_TAG_CONTRACT}"
 )
 
@@ -482,35 +484,6 @@ def _format_iocs_with_context(
         ctx = contexts.get(v, "neutral")
         items.append(f"{v}[{ctx}]")
     return " ".join(items)
-
-
-def _cti_coverage_line(result: AnalysisResult) -> str:
-    """One-line CTI coverage signal for the triage prompt.
-
-    Zero hits across a 45M+ row feed is strong negative evidence per the
-    base-rates block. We surface the ratio explicitly so the model doesn't
-    have to derive it from the cti_hits block being "none".
-    """
-    iocs = result.iocs
-    total = (
-        len(iocs.ipv4) + len(iocs.ipv6) + len(iocs.domains)
-        + len(iocs.urls) + len(iocs.hashes) + len(iocs.emails)
-    )
-    # Count only hits on EXTRACTED IOCs. The route also looks up the file's own
-    # digest and merges any hit into cti_hits (see _file_hash_known_bad); those
-    # self-hash hits are surfaced separately via file_hash_known_bad and must
-    # not inflate this ratio past the extracted-IOC denominator.
-    extracted = {
-        v.lower()
-        for v in (
-            *iocs.ipv4, *iocs.ipv6, *iocs.domains,
-            *iocs.urls, *iocs.hashes, *iocs.emails,
-        )
-    }
-    hits = sum(1 for h in (result.cti_hits or []) if h.value.lower() in extracted)
-    if total == 0 and hits == 0:
-        return "cti_coverage=no_iocs_extracted"
-    return f"cti_coverage={hits}_of_{total}_iocs_matched_threat_intel_feed"
 
 
 def _import_names(imports: list[str] | None) -> set[str]:
@@ -941,10 +914,9 @@ def _clamp_for_reputably_signed_clean_profile(
     if packed is None:
         clean_note = (
             " [reputably-signed clean profile: Authenticode signature verified "
-            "and chains to a public code-signing root, with no static red flag, "
-            "no curated threat-intel hit, and no community consensus — a "
-            "verified signature is affirmative provenance, so 'clean' is "
-            "correct]"
+            "and chains to a public code-signing root, with no static red flag. "
+            "A verified signature is affirmative provenance, so 'clean' is "
+            "correct; no threat-intel feed was checked]"
         )
         return "clean", 0.8, (summary + clean_note)[:4000]
     packed_note = (
@@ -1237,13 +1209,15 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
         ", ".join(f"{h.rule}[{','.join(h.tags)}]" for h in result.yara_hits[:20])
     ) if result.yara_hits else "none"
 
+    # No feed is consulted, so an empty list is never rendered as "no hits".
     cti_block = wrap_untrusted(
         "; ".join(
             f"{h.ioc_type}={h.value} family={h.malware_family or '-'} "
             f"tags={h.tags[:5]} confidence={h.confidence}"
             for h in result.cti_hits[:15]
         )
-    ) if result.cti_hits else "none"
+    ) if result.cti_hits else ""
+    feed_line = f"cti_hits={cti_block}" if cti_block else "threat_feed=not_checked"
 
     strings_block = wrap_untrusted(
         " | ".join(s.value for s in result.strings[:30])
@@ -1260,7 +1234,6 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
 
     filename_block = wrap_untrusted(result.filename or "-")
     ctype_block = wrap_untrusted(result.content_type or "-")
-    cti_coverage = _cti_coverage_line(result)
 
     # Native-executable signal (server-determined, not attacker-wrapped). True
     # for stand-alone machine-code binaries (PE/ELF/Mach-O), which are
@@ -1379,9 +1352,8 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
         f"ole={ole_block}\n"
         f"pdf={pdf_block}\n"
         f"iocs={iocs_block}\n"
-        f"{cti_coverage}\n"
         f"yara_hits={yara_block}\n"
-        f"cti_hits={cti_block}\n"
+        f"{feed_line}\n"
         f"ioc_reputation={reputation_block}\n"
         f"strings_sample={strings_block}"
     )
@@ -1400,15 +1372,24 @@ def _build_enrich_prompt(result: AnalysisResult, triage_summary: str) -> str:
             f"confidence={h.confidence} source={h.source or '-'}"
             for h in result.cti_hits[:15]
         )
-    ) if result.cti_hits else "none"
+    ) if result.cti_hits else ""
+    feed_line = f"cti_hits={cti_block}" if cti_block else "threat_feed=not_checked"
+    reputation_block = wrap_untrusted(
+        "; ".join(
+            f"{r.source}:{r.ioc_type}={r.value} malicious={r.malicious} "
+            f"label={r.label or '-'} malware={r.malware[:3]}"
+            for r in result.ioc_reputation[:15]
+        )
+    ) if result.ioc_reputation else "none"
     triage_block = wrap_untrusted(triage_summary)
 
     return (
-        "Produce a 2-3 sentence enrichment narrative linking the IOCs and "
-        "CTI hits to known threat patterns where the evidence supports it.\n"
+        "Produce a 2-3 sentence enrichment narrative linking the IOCs to "
+        "known threat patterns where the evidence supports it.\n"
         f"triage_summary={triage_block}\n"
         f"iocs={iocs_block}\n"
-        f"cti_hits={cti_block}"
+        f"ioc_reputation={reputation_block}\n"
+        f"{feed_line}"
     )
 
 

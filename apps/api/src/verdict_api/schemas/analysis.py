@@ -436,7 +436,11 @@ class AnalysisResult(BaseModel):
     strings: list[StringHit] = Field(default_factory=list)
     iocs: IocBundle = Field(default_factory=IocBundle)
     yara_hits: list[YaraHit] = Field(default_factory=list)
+    # No feed is consulted in this build, so ``cti_hits`` stays empty and
+    # ``threat_feed_checked`` False. An empty list is NOT "no hits": the UI and
+    # the prompts must say no feed was checked.
     cti_hits: list[CtiHit] = Field(default_factory=list)
+    threat_feed_checked: bool = False
     # Per-IOC "what it is / what it's used for" descriptors, keyed by the
     # lowercased IOC value. Deterministic, advisory/presentational only — built
     # by ``enrichment.ioc_describe.describe_iocs`` from OS-artifact + CTI + type

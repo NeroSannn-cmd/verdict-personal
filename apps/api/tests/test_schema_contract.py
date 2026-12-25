@@ -231,6 +231,7 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     "iocs": "IocBundle",
     "yara_hits": "list[YaraHit]",
     "cti_hits": "list[CtiHit]",
+    "threat_feed_checked": "bool",
     # Per-IOC descriptors keyed by lowercased value. Mirrored in
     # `report-view.tsx::AnalysisResult.ioc_descriptors` + threaded through
     # `flattenIocs` into the `Ioc.description` column in `iocs-table.tsx`.

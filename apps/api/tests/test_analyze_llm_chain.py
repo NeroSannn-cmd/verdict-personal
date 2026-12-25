@@ -816,23 +816,6 @@ def test_format_iocs_with_context_empty_list():
     assert chain_mod._format_iocs_with_context([], {}, 10) == "[]"
 
 
-def test_cti_coverage_line_zero_hits_strong_signal():
-    """The deck false-positive shape: many IOCs, zero CTI hits."""
-    result = _result(
-        iocs=IocBundle(domains=["a.test"], emails=["b@a.test"]),
-        cti_hits=[],
-    )
-    line = chain_mod._cti_coverage_line(result)
-    assert line == "cti_coverage=0_of_2_iocs_matched_threat_intel_feed"
-
-
-def test_cti_coverage_line_no_iocs_at_all():
-    """No IOCs extracted at all (e.g. ELF with no strings) → distinct signal."""
-    result = _result(iocs=IocBundle(), cti_hits=[])
-    line = chain_mod._cti_coverage_line(result)
-    assert line == "cti_coverage=no_iocs_extracted"
-
-
 def test_triage_prompt_renders_context_tags_for_deck_false_positive():
     """End-to-end on the deck-shaped synthetic input.
 
@@ -841,7 +824,7 @@ def test_triage_prompt_renders_context_tags_for_deck_false_positive():
     zero CTI hits. The prompt must:
       - tag each IOC as ``[contact]``
       - bucket /AA + /OpenAction into the low/medium boxes (NOT high)
-      - surface the cti_coverage=0_of_4 signal
+      - report the feed as not checked
     """
     from verdict_api.schemas.analysis import PdfInfo
 
@@ -895,8 +878,8 @@ def test_triage_prompt_renders_context_tags_for_deck_false_positive():
     assert "/AA" in prompt and "/OpenAction" in prompt
     assert "keywords_low_weight=['/AA']" in prompt
     assert "keywords_medium_weight=['/OpenAction']" in prompt
-    # CTI coverage line: 4 IOCs, 0 hits
-    assert "cti_coverage=0_of_4_iocs_matched_threat_intel_feed" in prompt
+    # No feed is consulted, so the prompt must not report a miss.
+    assert "threat_feed=not_checked" in prompt
 
 
 # --------------------------------------------------------------------------- #

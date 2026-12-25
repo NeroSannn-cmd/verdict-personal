@@ -2,7 +2,7 @@
 
 The triage chain in ``analyze_chain.py`` is *one-shot*: the model reasons once
 over a fixed extraction summary and cannot pull on a thread it spots (decode a
-blob, pivot a single IOC through the CTI feed, re-read a structure). That is the
+blob, search the strings, re-read a structure). That is the
 real ceiling on accuracy. This module gives the model a small set of READ-ONLY
 tools it can call on demand between triage and the report, then concludes with a
 short findings narrative the report step can ground on.
@@ -10,7 +10,7 @@ short findings narrative the report step can ground on.
 Design constraints (all load-bearing):
 
 * **Read-only.** Tools observe the sample; none execute it, write files, or
-  reach the network outside our own CTI mirror. Dynamic detonation is Pro-tier,
+  reach the network. Dynamic detonation is Pro-tier,
   deferred — see ``project_analysis_roadmap`` memory.
 * **Bounded.** ``MAX_TOOL_ITERATIONS`` caps tool-call rounds per investigation,
   so a looping or adversarial model cannot farm unbounded LLM/tool spend on one
@@ -25,11 +25,9 @@ Design constraints (all load-bearing):
   within one investigation, so the model re-asking the same question is free and
   can't be used to amplify cost.
 
-Tools live in ``_REGISTRY`` behind one uniform contract; current roster is
-``cti_lookup`` (CTI feed pivot), ``pdfid`` (raw PDF keyword/structure scan),
-``pe_dump`` (full parsed-PE detail past the summary truncation), and
-``decode_blob`` (dependency-free base64/hex de-obfuscation). Heavier candidates
-(capa, FLOSS) must pass the repo dependency-hygiene gate before adoption.
+Tools live in ``_REGISTRY`` behind one uniform contract: ``pdfid`` (raw PDF
+keyword/structure scan), ``pe_dump`` (full parsed-PE detail past the summary
+truncation), ``decode_blob`` (base64/hex de-obfuscation) and ``strings_search``.
 """
 
 from __future__ import annotations
@@ -46,8 +44,11 @@ from verdict_api import telemetry
 from verdict_api.analyzers import decode_blob as decode_mod
 from verdict_api.analyzers import pdfid as pdfid_mod
 from verdict_api.analyzers import strings as strings_mod
-from verdict_api.enrichment.cti import lookup_iocs
-from verdict_api.llm._prompt_safety import UNTRUSTED_TAG_CONTRACT, wrap_untrusted
+from verdict_api.llm._prompt_safety import (
+    NO_FEED_NOTICE,
+    UNTRUSTED_TAG_CONTRACT,
+    wrap_untrusted,
+)
 from verdict_api.schemas.analysis import AnalysisResult
 
 logger = logging.getLogger("verdict.llm.investigate")
@@ -67,22 +68,10 @@ MAX_TOOL_ITERATIONS = 6
 # exhausted" result instead of being dispatched.
 MAX_TOOL_CALLS = 10
 
-_MAX_INDICATOR_LEN = 2048
 _MAX_TOOL_OUTPUT_CHARS = 8000
 
 _INVESTIGATE_MAX_TOKENS = 700
 _INVESTIGATE_TIMEOUT_SECS = 20.0
-
-# Supported cti_lookup indicator types → the key shape ``cti.lookup_iocs``
-# expects. ``hash`` maps to the "hashes" bucket; the CTI layer infers md5/sha1/
-# sha256 from length and drops malformed ones.
-_CTI_TYPE_TO_BUCKET = {
-    "ipv4": "ipv4",
-    "domain": "domains",
-    "url": "urls",
-    "hash": "hashes",
-}
-
 
 # --------------------------------------------------------------------------- #
 # Tool context + registry
@@ -117,71 +106,6 @@ class Tool:
     description: str
     input_schema: dict[str, Any]
     handler: ToolHandler
-
-
-# --------------------------------------------------------------------------- #
-# Tool: cti_lookup
-# --------------------------------------------------------------------------- #
-
-
-async def _cti_lookup_handler(args: dict[str, Any], ctx: ToolContext) -> str:
-    """Look one indicator up in the local CTI feed.
-
-    Structured args only: ``indicator`` (str) + ``indicator_type`` (one of
-    ipv4/domain/url/hash). Returns matched feed rows, or an explicit
-    zero-hits-is-evidence message — a clean miss across a large feed is
-    meaningful negative evidence, not nothing.
-    """
-    indicator = args.get("indicator")
-    if not isinstance(indicator, str) or not indicator.strip():
-        return "error: 'indicator' must be a non-empty string."
-    indicator = indicator.strip()[:_MAX_INDICATOR_LEN]
-
-    itype = args.get("indicator_type")
-    bucket = _CTI_TYPE_TO_BUCKET.get(itype) if isinstance(itype, str) else None
-    if bucket is None:
-        return (
-            f"error: unsupported indicator_type {itype!r}; expected one of "
-            "ipv4, domain, url, hash."
-        )
-
-    matches = await lookup_iocs({bucket: [indicator]})
-    if not matches:
-        return (
-            f"No CTI feed match for {itype}={indicator!r}. Zero hits across the "
-            "curated CTI feed is meaningful NEGATIVE evidence — real "
-            "malware infrastructure is usually seen there within months of "
-            "activity."
-        )
-    lines = [m.to_prompt_line() for m in matches[:10]]
-    return f"CTI feed hits for {itype}={indicator!r} ({len(matches)}):\n" + "\n".join(lines)
-
-
-_CTI_LOOKUP_TOOL = Tool(
-    name="cti_lookup",
-    description=(
-        "Look a single indicator of compromise up in Verdict's threat-intel "
-        "feed. Use it to confirm or rule out a specific IP, domain, "
-        "URL, or file hash you saw in the extraction summary. A zero-hit result "
-        "is meaningful negative evidence."
-    ),
-    input_schema={
-        "type": "object",
-        "properties": {
-            "indicator": {
-                "type": "string",
-                "description": "The exact indicator value to look up.",
-            },
-            "indicator_type": {
-                "type": "string",
-                "enum": ["ipv4", "domain", "url", "hash"],
-                "description": "The kind of indicator.",
-            },
-        },
-        "required": ["indicator", "indicator_type"],
-    },
-    handler=_cti_lookup_handler,
-)
 
 
 # --------------------------------------------------------------------------- #
@@ -426,7 +350,6 @@ _STRINGS_SEARCH_TOOL = Tool(
 
 # Registry. Insertion order is the order the tools are advertised to the model.
 _REGISTRY: dict[str, Tool] = {
-    _CTI_LOOKUP_TOOL.name: _CTI_LOOKUP_TOOL,
     _PDFID_TOOL.name: _PDFID_TOOL,
     _PE_DUMP_TOOL.name: _PE_DUMP_TOOL,
     _DECODE_BLOB_TOOL.name: _DECODE_BLOB_TOOL,
@@ -495,13 +418,14 @@ async def dispatch_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> st
 INVESTIGATE_SYSTEM_PROMPT = (
     "You are Verdict's static-analysis investigator. You have already seen a "
     "first-pass triage of a sample. You now have READ-ONLY tools to pull on any "
-    "thread you find unresolved — confirm or rule out a specific indicator, "
-    "check the threat-intel feed. Investigate ONLY what would change or "
-    "strengthen the verdict; do not call tools gratuitously. When you have "
-    "enough, STOP calling tools and reply with a concise findings narrative "
-    "(<=120 words): what you checked, what it showed, and how it affects the "
-    "verdict. Ground every claim in a tool result or the provided summary — "
-    "never invent indicators or attribution.\n\n"
+    "thread you find unresolved: decode a blob, search the strings, read the "
+    "parsed structure. Investigate ONLY what would change or strengthen the "
+    "verdict; do not call tools gratuitously. When you have enough, STOP "
+    "calling tools and reply with a concise findings narrative (<=120 words): "
+    "what you checked, what it showed, and how it affects the verdict. Ground "
+    "every claim in a tool result or the provided summary; never invent "
+    "indicators or attribution.\n\n"
+    f"{NO_FEED_NOTICE}\n\n"
     f"{UNTRUSTED_TAG_CONTRACT}"
 )
 
