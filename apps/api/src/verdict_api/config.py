@@ -18,9 +18,10 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # Browser origins allowed to call the API, and the Host names it answers to.
-    cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
-    allowed_hosts: list[str] = ["localhost", "127.0.0.1", "::1"]
+    # Origins a browser request may carry (the web app forwards the page's own),
+    # and the Host names the API answers to. Both are exact matches.
+    allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
 
     # SQLite file holding finished reports. A relative path is taken from the
     # directory the API is started in.
@@ -44,6 +45,20 @@ class Settings(BaseSettings):
 
     # Optional NVD key for CVE grounding; keyless works but is throttled.
     nvd_api_key: str | None = None
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def _lower_case_hosts(cls, value: list[str]) -> list[str]:
+        return [host.lower() for host in value]
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _web_origins_only(cls, value: list[str]) -> list[str]:
+        # "null" is what sandboxed frames and local files send: never allow it.
+        for origin in value:
+            if not origin.startswith(("http://", "https://")):
+                raise ValueError("each allowed origin must start with http:// or https://")
+        return value
 
     @field_validator("report_db_path")
     @classmethod

@@ -43,7 +43,7 @@ def test_analyze_needs_no_credentials_and_no_api_key():
 
 
 @pytest.mark.parametrize("host", [
-    "127.0.0.1:8080", "localhost:8080", "LocalHost", "[::1]:8080", "[::1]",
+    "127.0.0.1:8080", "localhost:8080", "LocalHost",
 ])
 def test_local_host_headers_are_accepted(host):
     assert _client().get("/health", headers={"host": host}).status_code == 200
@@ -57,6 +57,7 @@ def test_local_host_headers_are_accepted(host):
     "localhost@evil.example.com",
     "localhost:8080:1",
     "[::1].evil.example.com",
+    "[::1]:8080",
     "",
 ])
 def test_foreign_host_header_is_rejected(host):
@@ -67,7 +68,7 @@ def test_foreign_host_header_is_rejected(host):
 
 @pytest.mark.parametrize("origin", [
     "https://evil.example.com", "null", "http://localhost:3000.evil.example.com",
-    "http://localhost:3001", "https://localhost:3000",
+    "http://localhost:3001", "https://localhost:3000", "http://127.0.0.1:8080",
 ])
 def test_upload_from_a_foreign_origin_is_rejected(origin):
     """A web page can send a multipart POST to localhost without a preflight."""
@@ -77,9 +78,9 @@ def test_upload_from_a_foreign_origin_is_rejected(origin):
 
 
 @pytest.mark.parametrize("origin", [
-    "http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:8080",
+    "http://localhost:3000", "http://127.0.0.1:3000",
 ])
-def test_upload_from_the_web_app_or_the_api_itself_is_accepted(origin):
+def test_upload_from_the_web_app_is_accepted(origin):
     assert _upload(_client(), headers={"origin": origin}).status_code == 200
 
 

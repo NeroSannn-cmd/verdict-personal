@@ -5,64 +5,107 @@ machine, together with the 127.0.0.1 bind:
 
 * ``LocalRequestMiddleware`` rejects a foreign ``Host`` (DNS rebinding) and a
   foreign ``Origin`` (any web page can POST a multipart form to localhost
-  without a CORS preflight).
-* ``BodySizeLimitMiddleware`` caps the declared request body. A chunked request
-  has no ``Content-Length``; the route's own streaming cap still applies.
+  without a CORS preflight). A repeated header is refused, so that no two
+  readers of a request can disagree about which one counts.
+* ``BodySizeLimitMiddleware`` caps the request body, both as declared and as
+  received, so a chunked upload is cut off too.
 * ``StripFingerprintHeadersMiddleware`` drops runtime-fingerprint headers.
+
+The first two are plain ASGI: they must see every header and every body chunk.
 """
 
 from __future__ import annotations
 
 import re
 
+from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from verdict_api.config import settings
 
 # 30 MiB. Chosen as 25 MiB analyze cap + 5 MiB headroom for multipart overhead.
 HARD_BODY_LIMIT = 30 * 1024 * 1024
+_TOO_LARGE = f"request body exceeds {HARD_BODY_LIMIT} bytes"
 
 # host or [ipv6], then an optional port. Anything else is rejected.
-_HOST_RE = re.compile(r"^(?:\[([0-9a-f:.]+)\]|([a-z0-9.\-]+))(?::\d{1,5})?$")
+_HOST_RE = re.compile(r"(?:\[([0-9a-f:.]+)\]|([a-z0-9.\-]+))(?::([0-9]{1,5}))?")
 
 
 def host_name(header: str) -> str | None:
     """The host part of a ``Host`` header, or None if it is malformed."""
-    m = _HOST_RE.match(header.lower())
-    return (m.group(1) or m.group(2)) if m else None
+    m = _HOST_RE.fullmatch(header.lower())
+    if not m or int(m.group(3) or 0) > 65535:
+        return None
+    return m.group(1) or m.group(2)
 
 
-class LocalRequestMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        host = request.headers.get("host", "")
-        if host_name(host) not in settings.allowed_hosts:
-            return JSONResponse({"detail": "host not allowed"}, status_code=400)
-        origin = request.headers.get("origin")
-        if (
-            origin is not None
-            and origin not in settings.cors_origins
-            and origin != f"{request.url.scheme}://{host}"
-        ):
-            return JSONResponse({"detail": "origin not allowed"}, status_code=403)
-        return await call_next(request)
+def _header_values(scope: Scope, name: bytes) -> list[str]:
+    return [value.decode("latin-1") for key, value in scope["headers"] if key == name]
 
 
-class BodySizeLimitMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        cl = request.headers.get("content-length")
-        if cl is not None:
-            try:
-                size = int(cl)
-            except ValueError:
-                return JSONResponse({"detail": "invalid Content-Length"}, status_code=400)
-            if size > HARD_BODY_LIMIT:
-                return JSONResponse(
-                    {"detail": f"request body exceeds {HARD_BODY_LIMIT} bytes"},
-                    status_code=413,
-                )
-        return await call_next(request)
+class LocalRequestMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            await self.app(scope, receive, send)
+            return
+
+        hosts = _header_values(scope, b"host")
+        origins = _header_values(scope, b"origin")
+        refusal = None
+        if len(hosts) != 1 or host_name(hosts[0]) not in settings.allowed_hosts:
+            refusal = (400, "host not allowed")
+        # No Origin means the caller is not a web page (curl, a script).
+        elif origins and (len(origins) > 1 or origins[0] not in settings.allowed_origins):
+            refusal = (403, "origin not allowed")
+
+        if refusal is None:
+            await self.app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+        else:
+            await JSONResponse({"detail": refusal[1]}, refusal[0])(scope, receive, send)
+
+
+class BodySizeLimitMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = _header_values(scope, b"content-length")
+        if declared:
+            value = declared[0]
+            # int() alone would take "-1", "+5" and "1_000".
+            if not (value.isascii() and value.isdigit() and len(value) <= 20):
+                response = JSONResponse({"detail": "invalid Content-Length"}, 400)
+                await response(scope, receive, send)
+                return
+            if int(value) > HARD_BODY_LIMIT:
+                await JSONResponse({"detail": _TOO_LARGE}, 413)(scope, receive, send)
+                return
+
+        received = 0
+
+        async def capped_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > HARD_BODY_LIMIT:
+                    # FastAPI passes an HTTPException from the body read through.
+                    raise HTTPException(status_code=413, detail=_TOO_LARGE)
+            return message
+
+        await self.app(scope, capped_receive, send)
 
 
 # Header names that fingerprint the runtime stack.

@@ -2,11 +2,9 @@ import logging
 import uuid
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from verdict_api import __version__
-from verdict_api.config import settings
 from verdict_api.middleware import (
     BodySizeLimitMiddleware,
     LocalRequestMiddleware,
@@ -24,17 +22,13 @@ _verdict_logger.addHandler(_handler)
 _verdict_logger.propagate = False
 
 
-app = FastAPI(title="Verdict API", version=__version__)
+# The /docs and /redoc pages load scripts from a CDN, which would then run on
+# the API's own origin next to the stored reports. /openapi.json stays.
+app = FastAPI(title="Verdict API", version=__version__, docs_url=None, redoc_url=None)
 
 # add_middleware prepends, so the LAST one added runs first (outermost).
-# CORS: no cookies or credentials are used, so allow_credentials stays False.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
-)
+# No CORS middleware: the web app calls the API from its own server, so no
+# browser page ever needs to read a response from here.
 app.add_middleware(BodySizeLimitMiddleware)
 # Reject foreign Host/Origin before any body is read.
 app.add_middleware(LocalRequestMiddleware)
