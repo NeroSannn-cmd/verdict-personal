@@ -27,6 +27,10 @@
 | 2026-12-26 | Cap what olevba and olefile read and produce by wrapping their functions, per thread (`analyzers/_olevba_limits.py`) | Run the macro scan in a subprocess with memory and time limits | Keeps one process. Cost: tied to private library functions; a subprocess is the stronger bound if this proves leaky |
 | 2026-12-26 | Put the slow downloader YARA rule, unchanged, in its own file and compile each file apart | Bound the pattern's `.*` | The pattern is detection logic, which the model must not write. Cost: a timeout still loses that rule's hits |
 | 2026-12-26 | Scan text in windows by position, never by slicing | Slices with an overlap | A slice edge can turn part of an indicator into a different indicator |
+| 2026-12-26 | Leave bzip2 and LZMA ZIP parts unread and say so; scan the parts beside them | Skip the whole macro scan, or unpack in a subprocess | Python cannot bound their output, Office writes neither, and skipping everything would let one junk part hide the macros |
+| 2026-12-26 | Put time or count limits inside olefile, `zipfile` and pypdf (PDF walk: 5 s) | Replace the libraries, or a subprocess | Smallest change. Cost: tied to library internals |
+| 2026-12-26 | Split `PowerShell_DownloadString` into two rule files with one rule name, patterns unchanged, and report it once | Bound the slow pattern's `.*` | A timeout on one pattern no longer loses the other, and no detection logic is rewritten |
+| 2026-12-26 | Read long tokens whole for domains, skipping stretches with no dot in reach | Keep reading only the ends | The ends-only rule missed names and could report cut ones |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
