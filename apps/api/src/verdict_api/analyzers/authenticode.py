@@ -529,12 +529,20 @@ def _read_tlv(buf: bytes, pos: int) -> tuple[_Tlv, int]:
     return tlv, pos + length
 
 
+# Far above any real signature. A blob can hold two million elements, and the
+# decimal value of a long OID takes quadratic time to build.
+_MAX_DER_CHILDREN = 4096
+_MAX_OID_BYTES = 64
+
+
 def _children(tlv: _Tlv) -> list[_Tlv]:
     """Parse all immediate child TLVs of a constructed TLV."""
     out: list[_Tlv] = []
     pos = 0
     content = tlv.content
     while pos < len(content):
+        if len(out) >= _MAX_DER_CHILDREN:
+            raise _DerError("too many elements")
         child, pos = _read_tlv(content, pos)
         out.append(child)
     return out
@@ -578,6 +586,8 @@ def _oid_str(tlv: _Tlv) -> str:
     b = tlv.content
     if not b:
         raise _DerError("empty OID")
+    if len(b) > _MAX_OID_BYTES:
+        raise _DerError("OID too long")
     first = b[0]
     parts = [str(first // 40), str(first % 40)]
     val = 0
