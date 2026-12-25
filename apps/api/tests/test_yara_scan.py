@@ -189,7 +189,7 @@ def test_match_exception_is_absorbed(monkeypatch):
         def match(self, *args, **kwargs):
             raise yara.Error("simulated scan failure")
 
-    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", _FakeRules())
+    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", [_FakeRules()])
     monkeypatch.setattr(yara_scan._RuleSet, "_load_error", None)
     monkeypatch.setattr(yara_scan._RuleSet, "_loaded", True)
 
@@ -215,7 +215,7 @@ def test_max_hits_cap(monkeypatch):
         def match(self, *args, **kwargs):
             return fake_matches
 
-    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", _FakeRules())
+    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", [_FakeRules()])
     monkeypatch.setattr(yara_scan._RuleSet, "_load_error", None)
     monkeypatch.setattr(yara_scan._RuleSet, "_loaded", True)
 
@@ -240,7 +240,7 @@ def test_meta_values_truncated(monkeypatch):
         def match(self, *args, **kwargs):
             return [_FakeMatch()]
 
-    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", _FakeRules())
+    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", [_FakeRules()])
     monkeypatch.setattr(yara_scan._RuleSet, "_load_error", None)
     monkeypatch.setattr(yara_scan._RuleSet, "_loaded", True)
 
@@ -263,7 +263,7 @@ def test_tags_bounded(monkeypatch):
         def match(self, *args, **kwargs):
             return [_FakeMatch()]
 
-    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", _FakeRules())
+    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", [_FakeRules()])
     monkeypatch.setattr(yara_scan._RuleSet, "_load_error", None)
     monkeypatch.setattr(yara_scan._RuleSet, "_loaded", True)
 
@@ -295,7 +295,7 @@ def test_malformed_match_skipped(monkeypatch):
         def match(self, *args, **kwargs):
             return [_BadMatch(), _GoodMatch()]
 
-    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", _FakeRules())
+    monkeypatch.setattr(yara_scan._RuleSet, "_compiled", [_FakeRules()])
     monkeypatch.setattr(yara_scan._RuleSet, "_load_error", None)
     monkeypatch.setattr(yara_scan._RuleSet, "_loaded", True)
 

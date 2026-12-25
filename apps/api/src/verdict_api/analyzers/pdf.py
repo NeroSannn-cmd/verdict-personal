@@ -46,6 +46,9 @@ import re
 from verdict_api.schemas.analysis import PdfInfo
 
 logger = logging.getLogger("verdict.analyzers.pdf")
+# pypdf logs a line for each defect it meets, quoting the file: a padded upload
+# wrote hundreds of thousands. Failures are reported in ``errors`` instead.
+logging.getLogger("pypdf").setLevel(logging.CRITICAL)
 
 _MAX_PDF_BYTES = 32 * 1024 * 1024
 _MAX_PAGES_TO_WALK = 1000  # most real PDFs are <100 pages; cap for DoS resistance
@@ -77,7 +80,8 @@ _SUSPICIOUS_BYTES = [(k, k.encode("ascii")) for k in _SUSPICIOUS_KEYWORDS]
 # Embedded filename pull — /F (file spec) entries inside /EmbeddedFile dicts.
 # Best-effort regex; structurally we'd want to walk the object tree but this
 # catches the common case where the filename is a literal string.
-_EMBEDDED_FN_RE = re.compile(rb"/F\s*\(([^)]{1,255})\)")
+# Possessive: giving characters back cannot produce a match, and costs 10x.
+_EMBEDDED_FN_RE = re.compile(rb"/F\s*+\(([^)]{1,255}+)\)")
 
 
 def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:

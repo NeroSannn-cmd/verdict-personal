@@ -52,7 +52,7 @@ class _RuleSet:
     forced to install yara-python.
     """
 
-    _compiled: Any = None       # yara.Rules instance once loaded
+    _compiled: Any = None       # one yara.Rules per rule file, once loaded
     _load_error: str | None = None
     _loaded: bool = False
 
@@ -82,10 +82,11 @@ class _RuleSet:
             cls._load_error = "yara: no .yar files in rules dir"
             return None, cls._load_error
 
-        filepaths = {p.stem: str(p) for p in rule_files}
         try:
-            cls._compiled = yara.compile(filepaths=filepaths)
-            logger.info("YARA compiled %d rule file(s) from %s", len(filepaths), _RULES_DIR)
+            # Compiled apart, so that a file which hits the time limit does not
+            # take the hits of the others with it.
+            cls._compiled = [yara.compile(filepaths={p.stem: str(p)}) for p in rule_files]
+            logger.info("YARA compiled %d rule file(s) from %s", len(rule_files), _RULES_DIR)
         except Exception as e:  # noqa: BLE001
             # yara.SyntaxError / yara.Error — don't leak rule text in the
             # message, the exception class name is enough.
@@ -134,11 +135,14 @@ def scan(data: bytes) -> tuple[list[YaraHit], list[str]]:
         # propagate it. Tests for "yara not installed" hinge on this string.
         return [], [load_err or "yara: not loaded"]
 
-    try:
-        matches = compiled.match(data=data, timeout=_SCAN_TIMEOUT_SEC)
-    except Exception as e:  # noqa: BLE001
-        # yara.TimeoutError, yara.Error — absorb, don't blow the request.
-        return [], [f"yara.match: {e.__class__.__name__}"]
+    matches: list[Any] = []
+    errors: list[str] = []
+    for rules in compiled:
+        try:
+            matches.extend(rules.match(data=data, timeout=_SCAN_TIMEOUT_SEC))
+        except Exception as e:  # noqa: BLE001
+            # yara.TimeoutError, yara.Error — absorb, don't blow the request.
+            errors.append(f"yara.match: {e.__class__.__name__}")
 
     hits: list[YaraHit] = []
     for m in matches[:_MAX_HITS]:
@@ -162,4 +166,4 @@ def scan(data: bytes) -> tuple[list[YaraHit], list[str]]:
             logger.debug("yara hit shape error: %s", e)
             continue
 
-    return hits, []
+    return hits, errors
