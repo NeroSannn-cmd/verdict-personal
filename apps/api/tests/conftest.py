@@ -32,46 +32,21 @@ import contextlib
 
 import pytest
 
+from verdict_api.config import settings
+from verdict_api.ratelimit import reset_analyze_limiter
+from verdict_api.store import reports
+
 
 @pytest.fixture(autouse=True)
-def _force_inprocess_ratelimit(monkeypatch):
-    """Pin the /v1/analyze + /v1/alerts/ingest rate limiter to its in-process
-    fallback for the whole suite.
-
-    Since the F1 fix (2026-06-04) the limiter is Neon-backed and the per-IP
-    sliding-minute counter PERSISTS in ``rate_limit_buckets`` across requests.
-    Under ``TestClient`` every request shares the peer host ``testclient``, so
-    the shared bucket ``analyze:testclient`` accumulates across otherwise
-    unrelated tests and trips a 429 after 30 calls within the 60s window — a
-    cross-test coupling that has nothing to do with what each test asserts
-    (and that depends on whether the dev shell has DATABASE_URL set). Forcing
-    ``verdict_api.ratelimit.get_pool`` → None here routes the limiter through
-    the in-process :class:`SlidingWindowLimiter`, which each route test already
-    resets per-test via ``reset_analyze_limiter()``. This is the EXACT
-    pre-F1 behaviour for the route tests.
-
-    DB-path limiter behaviour (the shared counter + the service daily ceiling)
-    is covered directly in ``test_ratelimit.py`` with a fake pool, whose
-    per-test monkeypatch re-overrides ``get_pool`` after this fixture runs.
-    Only the rate-limit module's ``get_pool`` reference is touched — the cache
-    / quota / correlation layers keep their own real-DB ``get_pool``, so tests
-    that need Neon still get it. Test-only; production is unaffected.
-    """
-    import verdict_api.ratelimit as _rl
-
-    async def _no_pool():
-        return None
-
-    monkeypatch.setattr(_rl, "get_pool", _no_pool)
-    # Fresh in-process limiter per test so no file can leak a near-cap
-    # "analyze:testclient" bucket into the next test within the 60s window.
-    # (Previously each route-test file had to remember to reset; centralising
-    # it here removes that footgun.)
-    _rl.reset_analyze_limiter()
-    _rl._reset_daily_gc_counter()
+def _local_client_defaults(monkeypatch):
+    """TestClient calls itself "testserver", so allow that name, and give each
+    test a fresh rate-limit window and report store."""
+    monkeypatch.setattr(settings, "allowed_hosts", [*settings.allowed_hosts, "testserver"])
+    reset_analyze_limiter()
+    reports.clear()
     yield
-    _rl.reset_analyze_limiter()
-    _rl._reset_daily_gc_counter()
+    reset_analyze_limiter()
+    reports.clear()
 
 
 @pytest.fixture(autouse=True, scope="module")

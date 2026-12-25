@@ -577,8 +577,8 @@ def test_triage_suspicious_with_iocs_runs_all_three_steps(installed_client):
     # Step 2 = enrichment prompt, Step 3 = report prompt on the Sonnet model.
     assert client.messages.calls[1]["system"].endswith(chain_mod._ENRICH_SYSTEM_PROMPT)
     assert client.messages.calls[2]["system"].endswith(chain_mod._REPORT_SYSTEM_PROMPT)
-    assert client.messages.calls[2]["model"] == settings.correlation_model
-    assert verdict.model == settings.correlation_model
+    assert client.messages.calls[2]["model"] == settings.report_model
+    assert verdict.model == settings.report_model
     # The report prompt must lead with the *suspicious* label so the writer
     # doesn't escalate a borderline verdict into a confirmed-malicious claim.
     report_user_msg = client.messages.calls[2]["messages"][0]["content"]
@@ -610,7 +610,7 @@ def test_triage_suspicious_no_signal_still_reports_without_enrichment(installed_
     assert len(client.messages.calls) == 2
     # No enrichment call — call[1] is the report, not enrichment.
     assert client.messages.calls[1]["system"].endswith(chain_mod._REPORT_SYSTEM_PROMPT)
-    assert verdict.model == settings.correlation_model
+    assert verdict.model == settings.report_model
 
 
 def test_triage_malicious_with_signal_runs_all_three_steps(installed_client):
@@ -641,122 +641,9 @@ def test_triage_malicious_with_signal_runs_all_three_steps(installed_client):
         "claude-sonnet"
     )
     # Sonnet model is the prose-step model — confirm it ended on Sonnet.
-    assert verdict.model == settings.correlation_model
+    assert verdict.model == settings.report_model
     assert len(client.messages.calls) == 3
     assert client.messages.calls[2]["system"].endswith(chain_mod._REPORT_SYSTEM_PROMPT)
-
-
-# --------------------------------------------------------------------------- #
-# Tier gate — Community is triage-only (migration 009 funnel)
-# --------------------------------------------------------------------------- #
-
-
-def test_community_tier_malicious_stops_at_triage(installed_client):
-    """A community-tier upload of a KNOWN-BAD sample must stop at triage —
-    no enrichment, no Sonnet report — even though the same input runs all
-    three steps for a paid tier (see
-    test_triage_malicious_with_signal_runs_all_three_steps)."""
-    client = installed_client([
-        json.dumps({
-            "label": "likely_malicious",
-            "confidence": 0.92,
-            "summary": "Packed PE with known-bad C2 IOC and YARA hit.",
-        }),
-        # These would be consumed by enrich+report for a paid tier; the
-        # community gate must leave them untouched.
-        "IOCs overlap with Emotet infrastructure observed in CTI.",
-        "# Malware Report\n\n## TL;DR\nPacked dropper.\n",
-    ])
-    iocs = IocBundle(ipv4=["198.51.100.5"])
-    yara_hits = [YaraHit(rule="emotet_loader", tags=["loader"])]
-    cti_hits = [CtiHit(
-        ioc_type="ipv4", value="198.51.100.5", confidence="high",
-        malware_family="Emotet",
-    )]
-    verdict = asyncio.run(chain_mod.run_analyze_chain(
-        _result(iocs=iocs, yara_hits=yara_hits, cti_hits=cti_hits),
-        tier="community",
-    ))
-
-    assert verdict is not None
-    assert verdict.label == "likely_malicious"
-    assert verdict.confidence == 0.92
-    # The funnel: classification surfaced, full report withheld.
-    assert verdict.report_markdown is None
-    assert verdict.model == chain_mod._HAIKU_MODEL
-    # Exactly ONE LLM call — triage only, no enrich, no Sonnet.
-    assert len(client.messages.calls) == 1
-
-
-def test_researcher_tier_malicious_runs_full_chain(installed_client):
-    """Control for the community test: an explicit paid tier on the SAME
-    input runs all three steps (proves the gate keys on tier, not input)."""
-    client = installed_client([
-        json.dumps({
-            "label": "likely_malicious",
-            "confidence": 0.92,
-            "summary": "Packed PE with known-bad C2 IOC and YARA hit.",
-        }),
-        "IOCs overlap with Emotet infrastructure observed in CTI.",
-        "# Malware Report\n\n## TL;DR\nPacked dropper.\n",
-    ])
-    iocs = IocBundle(ipv4=["198.51.100.5"])
-    yara_hits = [YaraHit(rule="emotet_loader", tags=["loader"])]
-    cti_hits = [CtiHit(
-        ioc_type="ipv4", value="198.51.100.5", confidence="high",
-        malware_family="Emotet",
-    )]
-    verdict = asyncio.run(chain_mod.run_analyze_chain(
-        _result(iocs=iocs, yara_hits=yara_hits, cti_hits=cti_hits),
-        tier="researcher",
-    ))
-
-    assert verdict is not None
-    assert verdict.label == "likely_malicious"
-    assert verdict.report_markdown is not None
-    assert verdict.model == settings.correlation_model
-    assert len(client.messages.calls) == 3
-
-
-def test_none_tier_runs_full_chain(installed_client):
-    """Service principals (testbed / Wazuh integrator) pass tier=None and
-    must keep the full chain — the gate is opt-in for 'community' only."""
-    client = installed_client([
-        json.dumps({
-            "label": "likely_malicious",
-            "confidence": 0.9,
-            "summary": "bad.",
-        }),
-        "enrichment",
-        "# Report\n",
-    ])
-    iocs = IocBundle(ipv4=["198.51.100.5"])
-    cti_hits = [CtiHit(ioc_type="ipv4", value="198.51.100.5", confidence="high")]
-    verdict = asyncio.run(chain_mod.run_analyze_chain(
-        _result(iocs=iocs, cti_hits=cti_hits), tier=None,
-    ))
-
-    assert verdict is not None
-    assert verdict.report_markdown is not None
-    assert len(client.messages.calls) == 3
-
-
-def test_community_tier_clean_still_one_call(installed_client):
-    """Community + a CLEAN triage: still exactly one call. (Clean already
-    stops at triage for every tier; this pins that community doesn't somehow
-    add a call.)"""
-    client = installed_client([
-        json.dumps({"label": "clean", "confidence": 0.95, "summary": "benign."}),
-    ])
-    iocs = IocBundle(domains=["example.org"])
-    verdict = asyncio.run(chain_mod.run_analyze_chain(
-        _result(iocs=iocs), tier="community",
-    ))
-
-    assert verdict is not None
-    assert verdict.label == "clean"
-    assert verdict.report_markdown is None
-    assert len(client.messages.calls) == 1
 
 
 # --------------------------------------------------------------------------- #

@@ -1,51 +1,25 @@
-"""Static-analysis endpoint — the live M2 pipeline.
+"""Static-analysis endpoints.
 
-End-to-end flow (commit 8/8 of #18):
+``POST /v1/analyze``: upload, size cap, detect, per-type extractors, strings,
+IOCs, YARA, optional reputation lookups, deterministic checks, optional model
+verdict. The report is kept in memory and returned.
 
-  upload → auth → rate-limit → stream-read (sha256 + size cap)
-        → cache lookup ↘ hit → bump_hit + return cached AnalysisResult
-        → cache miss   ↘ detect → per-type extractors (PE/Office/PDF)
-                       → strings → IOC extract → YARA scan
-                       → CTI feed lookup (CTI mirror)
-                       → assemble AnalysisResult
-                       → put_cached (best-effort)
-                       → return
+``GET /v1/analyze/{sha256}``: fetch a report made since the API started.
 
-Auth: shared ``X-Verdict-Token`` (same secret as /v1/alerts/ingest, /v1/reports).
-Required precondition for #19's LLM chain. Token-unset is testbed-only.
-
-Rate limit: per-IP sliding window, 30 req/min/IP (commit 7's primitive).
-A 429 here is the last cheap brake before #19's LLM chain runs up the
-Anthropic bill on a runaway caller.
-
-Cache: sha256-keyed JSONB on Neon (commit 6). TTL + schema_version filtered
-at read time. A hit short-circuits all extractors, returning the previously-
-computed AnalysisResult and bumping hit_count for telemetry. Cache failures
-degrade gracefully — the route always tries the full extraction path if the
-cache is unreachable.
-
-Errors: per-extractor failures land in ``AnalysisResult.errors[]`` and the
-route returns 200. A blanket 500 here means one bad sample kills the
-analyse path for everyone — too aggressive. Hard 400/413/401/429 only on
-upload-shape, auth, and rate-limit violations.
-
-L1 finding (2026-05-10 sanity audit) — the client-supplied content_type is
-validated against an RFC-6838 regex at the schema layer (AnalysisResult
-field validator). A malformed value (or any embedded HTML/<script>) is
-dropped to None here BEFORE landing in the response, so a future
-HTML-rendering dashboard never trusts a tainted MIME header.
+Per-extractor failures land in ``AnalysisResult.errors[]`` and the route still
+returns 200, so one bad sample cannot break the analyse path. The client's
+filename and content type are sanitised before they are stored or echoed.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import time
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
 
 from verdict_api.analyzers import detect as detect_mod
 from verdict_api.analyzers import office as office_mod
@@ -53,10 +27,6 @@ from verdict_api.analyzers import pdf as pdf_mod
 from verdict_api.analyzers import pe as pe_mod
 from verdict_api.analyzers import strings as strings_mod
 from verdict_api.analyzers import yara_scan
-from verdict_api.auth import Principal, verify_user_or_token
-from verdict_api.config import settings
-from verdict_api.db.cache import bump_hit, get_cached, put_cached
-from verdict_api.db.users import bump_quota, upsert_user
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.cti import lookup_iocs
 from verdict_api.enrichment.ioc_describe import describe_iocs
@@ -73,12 +43,7 @@ from verdict_api.enrichment.reputation import (
     reputation_candidate_values,
 )
 from verdict_api.llm.analyze_chain import run_analyze_chain
-from verdict_api.ratelimit import (
-    _ip_for_log,
-    bump_service_daily_ip,
-    client_ip_for,
-    enforce_analyze_rate_limit,
-)
+from verdict_api.ratelimit import enforce_analyze_rate_limit
 from verdict_api.schemas.analysis import (
     AnalysisResult,
     CtiHit,
@@ -86,14 +51,14 @@ from verdict_api.schemas.analysis import (
     IocBundle,
     is_valid_content_type,
 )
+from verdict_api.store import reports
 
 logger = logging.getLogger("verdict.routes.analyze")
 
 router = APIRouter(prefix="/v1", tags=["analyze"])
 
-# Free-tier ceiling for a single upload. Re-checked against the streaming
-# byte count below — the middleware Content-Length pre-check catches the
-# common case but a chunked client could still try to slip past.
+# Ceiling for a single upload. Re-checked against the streaming byte count
+# below, because a chunked client sends no Content-Length for the middleware.
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB
 
 # Filename cap mirrors the AnalysisResult.filename Field(max_length=255).
@@ -334,9 +299,7 @@ async def _cti_lookup(iocs: IocBundle) -> tuple[list[CtiHit], list[str]]:
     dependencies=[Depends(enforce_analyze_rate_limit)],
 )
 async def analyze(
-    request: Request,
     file: Annotated[UploadFile, File(description="File to analyze")],
-    principal: Annotated[Principal, Depends(verify_user_or_token)] = None,  # type: ignore[assignment]
 ) -> AnalysisResult:
     started = time.monotonic()
     received_at = datetime.now(UTC)
@@ -345,96 +308,6 @@ async def analyze(
 
     safe_name = _safe_filename(file.filename)
     safe_ctype = _safe_content_type(file.content_type)
-
-    # M2-UI: user-principal bookkeeping + cache lookup, overlapped.
-    #
-    # upsert_user (refresh last_seen / backfill email) and get_cached read &
-    # write DISJOINT tables (`users` vs `analyses` / `user_analyses`) and have
-    # no data dependency on each other, so we run them concurrently with
-    # asyncio.gather to shave one Neon round-trip off the INTERACTIVE critical
-    # path — a paying user is watching the progress bar. The serial wall time
-    # (upsert + lookup) collapses to max(upsert, lookup).
-    #
-    # Safe wrt the quota gate's hard precondition: `_sync_bump_quota` RAISES if
-    # the user row is absent ("call upsert_user before bump_quota"). gather
-    # awaits BOTH coroutines to completion, so by the time we reach bump_quota
-    # on a cache miss below, the upsert has finished — ordering is preserved,
-    # not weakened. upsert_user swallows its own DB errors (last_seen isn't
-    # load-bearing) so it cannot make gather raise; get_cached can raise
-    # exactly as it does when awaited directly today (unchanged 500 path).
-    #
-    # Cache is ownership-aware: user principals see only their own rows;
-    # service principals see everything — and skip both upsert and quota
-    # (testbed + Wazuh integrator path).
-    if principal is not None and principal.kind == "user":
-        _, cached = await asyncio.gather(
-            upsert_user(clerk_user_id=principal.user_id, email=principal.email),
-            get_cached(sha, principal=principal),
-        )
-    else:
-        # 1. Cache lookup. Hit short-circuits the entire extraction path.
-        cached = await get_cached(sha, principal=principal)
-    if cached is not None:
-        # Best-effort hit-counter bump. Don't block the response on it.
-        try:
-            await bump_hit(sha, principal=principal)
-        except Exception as e:  # noqa: BLE001
-            logger.debug("analyze: bump_hit failed: %s", e.__class__.__name__)
-        # The cached envelope preserves its original received_at + latency.
-        # We mark cached=True and overwrite latency_ms to reflect THIS
-        # request's lookup time, not the original extraction time, so the
-        # dashboard's "latency" surface is honest.
-        # NOTE: cache hits do NOT count against quota — the locked plan
-        # explicitly says only fresh analyses bump the counter.
-        latency_ms = int((time.monotonic() - started) * 1000)
-        return cached.model_copy(update={"cached": True, "latency_ms": latency_ms})
-
-    # 1b. Quota gate — only for user principals, and only AFTER a confirmed
-    # cache miss (hits are free). bump_quota is atomic check-and-bump under
-    # pg_advisory_xact_lock; returns (False, state) when the user is at
-    # their daily limit. The {"error": "quota_exceeded", "quota": state}
-    # detail shape is part of the contract — the web layer pattern-matches
-    # on it.
-    # Tier drives chain DEPTH below (community = triage-only). It stays None
-    # for service principals (testbed / Wazuh integrator), who skip the quota
-    # lookup and get the full chain.
-    chain_tier: str | None = None
-    if principal is not None and principal.kind == "user":
-        allowed, quota_state = await bump_quota(principal.user_id)
-        if not allowed:
-            raise HTTPException(
-                status_code=429,
-                detail={"error": "quota_exceeded", "quota": quota_state},
-            )
-        chain_tier = quota_state.get("tier")
-    else:
-        # Service-token / unauthenticated path (Wazuh integrator, testbed):
-        # no per-user row to key a quota on, so SKIP per-user quota by design.
-        # Apply instead the per-source-IP DAILY fresh-analysis ceiling
-        # (pentest F2) — a coarse defence-in-depth backstop UNDER the Anthropic
-        # workspace spend cap so a leaked service token can't farm unbounded
-        # LLM spend. Counts only this confirmed cache MISS. bump_service_daily_ip
-        # fails OPEN on a DB blip (the per-minute limiter + workspace cap still
-        # brake), so a transient Neon issue never locks out a legit integrator.
-        trust_proxy = settings.environment == "production"
-        client_ip = client_ip_for(request, trust_proxy_headers=trust_proxy)
-        svc_allowed, svc_used = await bump_service_daily_ip(client_ip)
-        if not svc_allowed:
-            logger.warning(
-                "analyze: service daily IP cap exceeded client=%s used=%d cap=%d",
-                _ip_for_log(client_ip),
-                svc_used,
-                settings.analyze_service_daily_ip_cap,
-            )
-            raise HTTPException(
-                status_code=429,
-                detail={
-                    "error": "service_daily_cap_exceeded",
-                    "cap": settings.analyze_service_daily_ip_cap,
-                    "used": svc_used,
-                },
-                headers={"Retry-After": "3600"},
-            )
 
     # 2. Detect file type.
     try:
@@ -581,7 +454,6 @@ async def analyze(
         trusted_os_binary=trusted_os_binary,
         trust_reason=trust_reason,
         verdict=None,  # filled by #19 chain below (skipped if trusted_os_binary)
-        cached=False,
         latency_ms=int((time.monotonic() - started) * 1000),
         errors=errors,
     )
@@ -594,7 +466,7 @@ async def analyze(
     # braces in case the chain itself raises despite its own guards.
     try:
         verdict = await run_analyze_chain(
-            result, tier=chain_tier, sample_bytes=data,
+            result, sample_bytes=data,
         )
     except Exception as e:  # noqa: BLE001
         logger.warning(
@@ -624,12 +496,15 @@ async def analyze(
         }
     )
 
-    # 6. UPSERT cache. Best-effort — never blocks the response on a DB failure.
-    # Ownership stamping: user-token writes carry clerk_user_id=user_id;
-    # service-token writes carry clerk_user_id=NULL.
-    try:
-        await put_cached(result, filename_hint=safe_name, principal=principal)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("analyze: put_cached failed: %s", e.__class__.__name__)
+    reports.put(result)
+    return result
 
+
+@router.get("/analyze/{sha256}", response_model=AnalysisResult)
+async def get_report(
+    sha256: Annotated[str, Path(pattern=r"^[a-f0-9]{64}$")],
+) -> AnalysisResult:
+    result = reports.get(sha256)
+    if result is None:
+        raise HTTPException(status_code=404, detail="no report for this hash")
     return result

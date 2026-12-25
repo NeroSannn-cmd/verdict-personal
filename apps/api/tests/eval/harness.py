@@ -153,7 +153,6 @@ async def analyze_sample(
     *,
     filename: str | None = None,
     content_type: str | None = None,
-    tier: str | None = "researcher",
 ) -> AnalysisResult:
     """Run one sample through the Researcher pipeline (sans CTI/reputation).
 
@@ -232,13 +231,12 @@ async def analyze_sample(
         trusted_os_binary=trusted_os_binary,
         trust_reason=trust_reason,
         verdict=None,
-        cached=False,
         latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
         errors=errors,
     )
 
     # 5b. LLM verdict chain.
-    verdict = await run_analyze_chain(result, tier=tier, sample_bytes=data)
+    verdict = await run_analyze_chain(result, sample_bytes=data)
     return result.model_copy(update={"verdict": verdict})
 
 

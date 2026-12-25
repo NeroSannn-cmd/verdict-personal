@@ -1515,7 +1515,6 @@ def _resp_cost_cents(model: str, resp: Any) -> int:
 async def run_analyze_chain(
     result: AnalysisResult,
     *,
-    tier: str | None = None,
     sample_bytes: bytes | None = None,
 ) -> LlmVerdict | None:
     """Three-step LLM chain for /v1/analyze.
@@ -1525,18 +1524,6 @@ async def run_analyze_chain(
         falls back to ``"unknown"`` with the failure reason in ``summary``).
       - ``None`` when the entire chain was skipped — no API key, no SDK
         installed, or the all-extractor-blank short-circuit fired.
-
-    ``tier`` is the caller's Verdict tier (from the quota lookup). It gates
-    chain DEPTH, not chain access:
-
-      * ``"community"`` → triage-only funnel. The free tier gets the Haiku
-        classification (label + confidence + one-line summary) and an
-        upgrade prompt for the enriched Sonnet report — it never triggers
-        the enrich/Sonnet spend. Matches the /pricing "classification only"
-        copy and keeps the free tier's unit economics flat (one Haiku call,
-        capped at 1/day by the quota gate).
-      * any paid tier OR ``None`` (service principals / testbed / Wazuh
-        integrator path, which skip the quota lookup) → full chain.
 
     Never raises. The route's wrapper is belt-and-braces.
     """
@@ -1649,25 +1636,6 @@ async def run_analyze_chain(
     label, confidence, summary = clamped_label, clamped_conf, clamped_summary
     label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
 
-    # Gate-0 (tier): Community is a triage-only funnel. Free users get the
-    # Haiku classification and nothing more — no enrichment, no Sonnet
-    # report — regardless of how malicious the triage looks. They convert
-    # to Researcher for the full Flash→Haiku→Sonnet chain. This must come
-    # BEFORE the malicious/suspicious gates so a community-tier upload of a
-    # known-bad sample still stops at triage.
-    if tier == "community":
-        return _make_verdict(
-            result,
-            label=label,
-            confidence=confidence,
-            summary=summary,
-            report_markdown=None,
-            model=_HAIKU_MODEL,
-            latency_ms=total_latency_ms,
-            cost_usd=round(total_cost_cents / 100.0, 6),
-            clamped=exoneration_clamped,
-        )
-
     # Gate-1: don't enrich/report for clean or unknown.
     if label not in ("likely_malicious", "suspicious"):
         return _make_verdict(
@@ -1716,26 +1684,20 @@ async def run_analyze_chain(
             # Continue — enrichment is optional. The report step can still run
             # without it, and the triage verdict is already populated.
 
-    # Report step: a long-form Sonnet report for BOTH actionable labels —
-    # likely_malicious AND suspicious. A paying Researcher who uploads a
-    # borderline sample needs the analyst write-up just as much as for a
-    # confirmed-bad one; withholding it created a paid dead-zone (a
-    # "suspicious" verdict with no report to act on). Only these two labels
-    # reach here: Gate-0 returned community, and Gate-1 returned clean/unknown,
-    # so the report only ever runs for a paid/service principal on an
-    # actionable label. Cost stays bounded by the per-tier daily quota
-    # (Researcher 20/day → at most 20 Sonnet calls/day/user; ~$0.005 each).
+    # Report step: a long-form report for BOTH actionable labels, since a
+    # borderline sample needs the write-up as much as a confirmed-bad one.
+    # Gate-1 already returned clean/unknown.
     # The label is threaded into the prompt so the report LEADS with the
     # correct verdict word — a "suspicious" report must not assert "malicious".
     # `label` is a constrained enum from _parse_triage (one of four whitelisted
     # values), not user-controlled text, so interpolating it raw is safe.
-    # Agentic investigation (paid tier only, flag-gated, default off). Between
+    # Agentic investigation (flag-gated, default off). Between
     # enrichment and the report, hand the model read-only tools so it can pull on
     # a thread the one-shot triage couldn't — pivot a single IOC through the CTI
     # feed, confirm/rule out a specific indicator. Requires the raw bytes (the
     # one thing the summary-only chain never had). Best-effort: any failure
     # leaves findings None and the report runs exactly as before. Cost/latency
-    # roll into the chain totals so the per-tier quota still bounds spend.
+    # roll into the chain totals.
     investigation_text: str | None = None
     if (
         settings.analyze_agentic_tools_enabled
@@ -1763,7 +1725,7 @@ async def run_analyze_chain(
         result, summary, enrichment_text, label=label,
         investigation=investigation_text,
     )
-    sonnet_model = settings.correlation_model
+    sonnet_model = settings.report_model
     t2 = time.monotonic()
     try:
         report_resp = await telemetry.track(

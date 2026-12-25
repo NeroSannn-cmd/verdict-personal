@@ -273,7 +273,6 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     # + rendered in the detection/TTP section.
     "lolbas_hits": "list[LolbasHit]",
     # Operational.
-    "cached": "bool",
     "latency_ms": "int",
     "errors": "list[str]",
 }
@@ -373,7 +372,7 @@ def test_pretty_type_helper_handles_contract_shapes():
         (IocBundle, {"ipv4", "domains", "urls", "hashes"}),
         (
             AnalysisResult,
-            {"sha256", "verdict", "iocs", "cached", "errors", "received_at"},
+            {"sha256", "verdict", "iocs", "errors", "received_at"},
         ),
     ],
 )

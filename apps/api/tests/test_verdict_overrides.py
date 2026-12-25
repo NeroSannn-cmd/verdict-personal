@@ -93,7 +93,7 @@ async def _run(make_client, result):
     make_client([json.dumps(
         {"label": "likely_malicious", "confidence": 0.95, "summary": "Feed says bad."}
     )])
-    return await chain_mod.run_analyze_chain(result, tier="community")
+    return await chain_mod.run_analyze_chain(result)
 
 
 async def test_single_community_hit_alone_does_not_convict(installed_client):  # noqa: F811

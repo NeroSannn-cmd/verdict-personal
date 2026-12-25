@@ -50,7 +50,6 @@ def test_route_records_the_files_other_digests(monkeypatch):
     from verdict_api.config import settings
     from verdict_api.main import app
 
-    monkeypatch.setattr(settings, "alerts_ingest_token", None)
     monkeypatch.setattr(settings, "anthropic_api_key", None)
     data = b"plain harmless text for digest test"
     body = TestClient(app).post("/v1/analyze", files={"file": ("a.txt", data)}).json()

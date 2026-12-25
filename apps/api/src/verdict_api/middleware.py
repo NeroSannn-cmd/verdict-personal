@@ -1,29 +1,52 @@
 """Server-level safety middleware.
 
-Enforces a hard request-body cap before any route handler runs. Without this,
-a malicious client could stream gigabytes before our route-level streaming
-check fires, wasting bandwidth.
+The API has no accounts, so these checks are what keeps it private to this
+machine, together with the 127.0.0.1 bind:
 
-Known limitation: a client using `Transfer-Encoding: chunked` without
-`Content-Length` bypasses this header check. The route-level streaming cap in
-analyze.py still applies, so the worst-case waste is bounded by that cap
-(currently 25 MB). If we ever need a hard server-side cap regardless of
-encoding, add a streaming reader here that aborts on byte count.
-
-Also strips runtime-fingerprint response headers (server / x-powered-by) so an
-attacker can't map our exact stack to known CVEs. Note: the Fly edge proxy adds
-its own `server: Fly/...` header *after* this app, so this only removes
-app-origin fingerprints; the edge one needs a proxy-layer strip.
+* ``LocalRequestMiddleware`` rejects a foreign ``Host`` (DNS rebinding) and a
+  foreign ``Origin`` (any web page can POST a multipart form to localhost
+  without a CORS preflight).
+* ``BodySizeLimitMiddleware`` caps the declared request body. A chunked request
+  has no ``Content-Length``; the route's own streaming cap still applies.
+* ``StripFingerprintHeadersMiddleware`` drops runtime-fingerprint headers.
 """
 
 from __future__ import annotations
+
+import re
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from verdict_api.config import settings
+
 # 30 MiB. Chosen as 25 MiB analyze cap + 5 MiB headroom for multipart overhead.
 HARD_BODY_LIMIT = 30 * 1024 * 1024
+
+# host or [ipv6], then an optional port. Anything else is rejected.
+_HOST_RE = re.compile(r"^(?:\[([0-9a-f:.]+)\]|([a-z0-9.\-]+))(?::\d{1,5})?$")
+
+
+def host_name(header: str) -> str | None:
+    """The host part of a ``Host`` header, or None if it is malformed."""
+    m = _HOST_RE.match(header.lower())
+    return (m.group(1) or m.group(2)) if m else None
+
+
+class LocalRequestMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        host = request.headers.get("host", "")
+        if host_name(host) not in settings.allowed_hosts:
+            return JSONResponse({"detail": "host not allowed"}, status_code=400)
+        origin = request.headers.get("origin")
+        if (
+            origin is not None
+            and origin not in settings.cors_origins
+            and origin != f"{request.url.scheme}://{host}"
+        ):
+            return JSONResponse({"detail": "origin not allowed"}, status_code=403)
+        return await call_next(request)
 
 
 class BodySizeLimitMiddleware(BaseHTTPMiddleware):
@@ -42,9 +65,7 @@ class BodySizeLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-# Header names that fingerprint the runtime stack. Lower-cased; Starlette's
-# header store is case-insensitive on lookup but we delete by the canonical
-# lower-case key.
+# Header names that fingerprint the runtime stack.
 _FINGERPRINT_HEADERS = ("server", "x-powered-by")
 
 

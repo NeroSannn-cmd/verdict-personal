@@ -10,5 +10,4 @@ def test_health():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert "version" in body
-    assert "env" in body
+    assert set(body) == {"status", "version"}

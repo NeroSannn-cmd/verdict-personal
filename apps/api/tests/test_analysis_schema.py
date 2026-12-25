@@ -165,7 +165,6 @@ def test_minimal_envelope_serialises():
         "ipv4": [], "ipv6": [], "domains": [], "urls": [], "hashes": [], "emails": []
     }
     assert dumped["verdict"] is None
-    assert dumped["cached"] is False
     assert dumped["errors"] == []
 
 

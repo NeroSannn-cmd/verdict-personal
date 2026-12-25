@@ -4,9 +4,7 @@ Shape lives here (separate from ``routes/analyze.py``) so the same model can be
 serialised by:
 
 - ``POST /v1/analyze`` — the live analyze path
-- ``GET  /v1/analyze/{sha256}`` — the cache lookup path (lands with the cache
-  table in commit 6)
-- ``db/cache.py`` — round-trip through Postgres jsonb without reshaping
+- ``GET  /v1/analyze/{sha256}`` — fetch from the in-memory report store
 
 Design choices worth surfacing:
 
@@ -416,9 +414,6 @@ class AnalysisResult(BaseModel):
       a fully-empty file that no extractor could read.
     - ``pe`` / ``ole`` / ``pdf`` light up only when their detector matched.
     - ``verdict`` is None in #18; #19's LLM chain fills it in.
-    - ``cached=True`` means served from ``analyses`` table without re-running
-      extractors. ``latency_ms`` reflects the cache lookup, not the original
-      extraction run.
     """
 
     # Identity
@@ -498,7 +493,6 @@ class AnalysisResult(BaseModel):
     lolbas_hits: list[LolbasHit] = Field(default_factory=list)
 
     # Operational
-    cached: bool = False
     latency_ms: int = Field(..., ge=0)
     # Per-extractor failures get logged here as ``"<extractor>: <reason>"``
     # strings. Empty list = clean run. The route always returns 200; this
