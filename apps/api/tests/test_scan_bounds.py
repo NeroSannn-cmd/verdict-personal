@@ -72,13 +72,15 @@ _PLAIN_DOMAIN = re.compile(
 def test_domain_scan_finds_what_the_plain_pattern_finds() -> None:
     rng = random.Random(1)
     pools = [
-        ["a", "b", "cd", "com", "1", "-", ".", ".", "_", " ", "\u00e9", "x" * 30, "y" * 62],
+        ["a" * 63, "-" * 70, "a-" * 40, "a", "b", "cd", "com", "1", "-", ".", ".", "_", " ",
+         "\u00e9", "x" * 30, "y" * 62],
         ["a."] * 40 + ["aa."],
         ["a."] * 60 + ["ab-c.", "com.", "-a.", "a-.", "_", " ", "1.", "aa1."],
     ]
     for n in range(20_000):
         pool = pools[0 if n % 10 else rng.randint(1, 2)]
-        text = "".join(rng.choice(pool) for _ in range(rng.randint(1, 120)))[:500]
+        text = "".join(rng.choice(pool) for _ in range(rng.randint(1, 120)))
+        text = text[: 500 if n % 3 else 3000]
         plain = {
             d.lower()
             for token in re.findall(r"[\w.\-]+", text)
@@ -102,8 +104,10 @@ def test_library_names_are_found_as_the_plain_pattern_finds_them() -> None:
 @pytest.mark.parametrize(
     "unit",
     [("a" + "-a" * 30 + ".") * 8 + "1 ", "a." * 255 + " ", "a." * 250 + "aa1 ",
-     ("a-" * 31 + "a.") * 7 + "aa_ ", "a-", "a.so.1-", "a@" + "a." * 120 + "1 "],
-    ids=["dashes", "dots", "dots-then-name", "long-labels", "one-token", "so", "email"],
+     ("a-" * 31 + "a.") * 7 + "aa_ ", "a-", "a.so.1-", "a@" + "a." * 120 + "1 ",
+     "a-" * 62 + "a.", "a" * 64 + "."],
+    ids=["dashes", "dots", "dots-then-name", "long-labels", "one-token", "so", "email",
+         "over-long-dashed-labels", "over-long-labels"],
 )
 @pytest.mark.parametrize("size", [MiB, 4 * MiB])
 def test_hostile_text_is_scanned_quickly(unit: str, size: int) -> None:
@@ -151,3 +155,16 @@ def test_a_huge_email_shaped_run_needs_little_memory(size: int) -> None:
 def test_an_email_with_many_labels_is_read_whole(labels: int) -> None:
     address = "someone@" + "a." * labels + "example.com"
     assert extract_from_analysis(text=f" {address} ").emails == [address]
+
+
+@pytest.mark.parametrize("tail", ["_backup", "rp1", "m1", "m_v2", "mmunity_x"])
+def test_a_long_token_never_yields_a_cut_name(tail: str) -> None:
+    token = "a.com." + "-" * 243 + "evil.co" + tail + "z" * 400
+    assert extract_from_analysis(text=f" {token} ").domains == ["a.com"]
+
+
+@pytest.mark.parametrize("pad", [10, 300, 5000])
+def test_a_name_in_the_middle_of_a_long_token_is_found(pad: int) -> None:
+    filler = "x_" * pad
+    text = f" {filler}.evil-c2.example.com.{filler} "
+    assert extract_from_analysis(text=text).domains == ["evil-c2.example.com"]

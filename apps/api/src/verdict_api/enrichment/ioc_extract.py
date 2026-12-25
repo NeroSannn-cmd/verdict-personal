@@ -62,6 +62,8 @@ _RE_DOMAIN_SCAN = re.compile(
     rf"\b(?:((?:{_LABEL}){{1,32}}[a-z]{{2,63}}+\b)"
     # no domain starts in 16 labels if neither they nor the next 32 can end one
     rf"|(?:{_INNER_LABEL}){{16}}+(?=(?:{_INNER_LABEL}){{32}})"
+    # a label is at most 63 characters, so none starts 64 or more before a dot
+    r"|(?=[a-z0-9-]{64})[a-z0-9-]*(?=[a-z0-9-]{63})"
     # a chain that stops within 31 labels and held no end
     rf"|(?:{_LABEL}){{1,31}}+(?!{_LABEL})"
     r"|[a-z0-9][a-z0-9-]{0,62}+(?![a-z0-9-]))",
@@ -69,9 +71,6 @@ _RE_DOMAIN_SCAN = re.compile(
 )
 # Every domain holds a dot followed by two letters.
 _RE_TLD_SHAPE = re.compile(r"\.[a-z]{2}", re.IGNORECASE)
-_DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
-# A token longer than this is only read at its ends.
-_LONG_TOKEN, _TOKEN_END, _MAX_DOMAIN = 512, 256, 253
 _RE_DOTTED_TOKEN = re.compile(r"[\w.\-]+")
 # Email — strict enough to avoid matching `co@host` in a log line. Local part
 # must have at least one char, TLD at least 2 chars. A domain name has at most
@@ -279,49 +278,21 @@ def _find(pattern: re.Pattern[str], blob: str) -> Iterator[str]:
     return (m.group(0) for m in _matches(pattern, blob))
 
 
-def _scan(token: str, pos: int = 0, endpos: int | None = None) -> Iterator[re.Match[str]]:
-    for m in _RE_DOMAIN_SCAN.finditer(token, pos, len(token) if endpos is None else endpos):
-        if m.group(1):
-            yield m
-
-
-def _end_domains(token: str) -> Iterator[str]:
-    """Domains in the first and last 256 characters of a long token. A name that
-    crosses the inner edge is read whole, never cut."""
-    head = list(_scan(token, 0, _TOKEN_END))
-    if head:
-        last = head[-1]
-        # Domain characters run on from the last match past the edge.
-        if _DOMAIN_CHARS.issuperset(token[last.end() : _TOKEN_END + 1]):
-            head[-1] = _RE_DOMAIN.match(token, last.start()) or last
-    edge = len(token) - _TOKEN_END
-    tail = list(_scan(token, edge))
-    if tail and _DOMAIN_CHARS.issuperset(token[edge - 1 : tail[0].start()]):
-        across = next(
-            (m for m in _scan(token, max(0, edge - _MAX_DOMAIN)) if m.end() > edge), None
-        )
-        if across and across.start() < edge:
-            tail[0] = across
-    for m in head + tail:
-        yield m.group(0)
-
-
 def _domain_candidates(blob: str) -> set[str]:
     """Lower-cased domain-shaped matches, found one token at a time.
 
-    Running the domain pattern over the whole blob costs up to 32 label
-    attempts at every position, over 30 s for 25 MB of ``a.a.a.``. No domain is
-    longer than 253 characters, so only the ends of a longer token are read.
+    Running the plain domain pattern over the whole blob costs up to 32 label
+    attempts at every position, over 30 s for 25 MB of ``a.a.a.``. Tokens with
+    no possible ending are skipped, and the scan pattern skips the stretches of
+    the others where no domain can start.
     """
     found: set[str] = set()
     for m in _RE_DOTTED_TOKEN.finditer(blob):
         token = m.group(0)
-        if not _RE_TLD_SHAPE.search(token):
-            continue
-        if len(token) <= _LONG_TOKEN:
-            found.update(d.group(1).lower() for d in _scan(token))
-        else:
-            found.update(d.lower() for d in _end_domains(token))
+        if _RE_TLD_SHAPE.search(token):
+            found.update(
+                d.group(1).lower() for d in _RE_DOMAIN_SCAN.finditer(token) if d.group(1)
+            )
     return found
 
 
