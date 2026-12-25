@@ -23,9 +23,7 @@ Three modes
     - ``GONE``      — upstream 404 (rule deleted / repo moved).
     - ``RELICENSED``— the source repo's LICENSE no longer matches the licence we
                       vendor under (the Elastic scenario).
-  Read-only: touches no files. Exit 2 on GONE/RELICENSED, 1 on DRIFT, 0 clean,
-  and (if ``DISCORD_WEBHOOK_URL`` is set) posts an alert on any breach. This is
-  the scheduled job.
+  Read-only: touches no files. Exit 2 on GONE/RELICENSED, 1 on DRIFT, 0 clean.
 
 * ``--apply`` (online, writes LOCAL files only — never git). Bootstraps/pins
   unpinned entries (download → write → record ``content_sha256`` +
@@ -33,15 +31,8 @@ Three modes
   prints a unified diff so the human reviews the change in the commit), and
   ``quarantine``s ``GONE``/``RELICENSED`` entries (kept in the index for the
   audit trail; the loader skips them). It deliberately does **not** commit:
-  every corpus change must go through the normal review + 4-gate audit, per the
+  every corpus change must go through the normal review and audit, per the
   repo's supply-chain rule (never silently pull external content into a build).
-
-Scheduling
-----------
-Wired daily via ``scripts/detections/run-reference-sync.cmd`` +
-``verdict-reference-sync-task.xml`` (Windows Task Scheduler), mirroring the CTI
-freshness watchdog. The scheduled run is ``--check`` only — it alerts, it does
-not mutate. A human runs ``--apply`` deliberately and reviews the diff.
 
 Usage
 -----
@@ -57,7 +48,6 @@ import difflib
 import hashlib
 import json
 import logging
-import os
 import sys
 import urllib.error
 import urllib.parse
@@ -83,8 +73,7 @@ _MAX_FETCH_BYTES = 1_000_000  # 1 MB — a single rule file is never close to th
 # this one name is the SSRF / local-file-read guard: a file://, http://, or
 # internal-host URL smuggled into index.json can never reach urlopen.
 _ALLOWED_FETCH_HOST = "raw.githubusercontent.com"
-# Cloudflare in front of github/discord rejects the default urllib UA; spoof a
-# normal one (same fix the CTI watchdog uses for discord).
+# Some CDNs reject the default urllib User-Agent.
 _UA = "Mozilla/5.0 (compatible; VerdictReferenceSync/1.0; +http://localhost:3000)"
 
 # Per-source LICENSE probes for relicense detection: (license_url, marker,
@@ -401,62 +390,18 @@ def cmd_apply(data: dict[str, Any], refs: list[dict[str, Any]]) -> int:
 
     if changed:
         _save_index(data)
-        logger.info("apply: index updated. REVIEW `git diff`, run tests, then commit through the 4-gate audit.")
+        logger.info("apply: index updated. REVIEW `git diff`, run tests, then commit.")
     else:
         logger.info("apply: nothing to change.")
     return worst
-
-
-# --------------------------------------------------------------------------- #
-# Discord alert (scheduled --check breach)                                     #
-# --------------------------------------------------------------------------- #
-def _webhook_url() -> str | None:
-    url = os.environ.get("DISCORD_WEBHOOK_URL")
-    if url:
-        return url
-    api_env = _REPO_ROOT / "apps" / "api" / ".env"
-    if api_env.is_file():
-        for line in api_env.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("DISCORD_WEBHOOK_URL="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'") or None
-    return None
-
-
-def _alert(breaches: list[str], exit_code: int) -> None:
-    url = _webhook_url()
-    if not url or not breaches:
-        return
-    color = 0xE74C3C if exit_code >= 2 else 0xE67E22
-    payload = {
-        "embeds": [
-            {
-                "title": "Detection reference corpus needs attention",
-                "description": (
-                    "`sync_references.py --check` found upstream changes:\n"
-                    + "\n".join(f"• {b}" for b in breaches[:20])
-                    + "\n\nRun `python scripts/detections/sync_references.py --apply`, "
-                    "review the diff, run tests, and push through the 4-gate audit."
-                ),
-                "color": color,
-            }
-        ]
-    }
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, headers={"User-Agent": _UA, "Content-Type": "application/json"}
-    )
-    try:
-        urllib.request.urlopen(req, timeout=_FETCH_TIMEOUT)  # noqa: S310 — webhook is https
-    except (urllib.error.URLError, OSError) as e:
-        logger.error("discord alert failed: %s", e)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sync the vendored detection-reference corpus.")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--verify", action="store_true", help="offline integrity check")
-    g.add_argument("--check", action="store_true", help="online drift/takedown/relicense check (read-only)")
-    g.add_argument("--apply", action="store_true", help="pin/refresh/quarantine local files (no commit)")
+    g.add_argument("--check", action="store_true", help="online drift and licence check")
+    g.add_argument("--apply", action="store_true", help="pin, refresh or quarantine files")
     args = ap.parse_args(argv)
 
     if not _INDEX_PATH.is_file():
@@ -467,8 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.verify:
         return cmd_verify(refs)
     if args.check:
-        code, breaches = cmd_check(refs)
-        _alert(breaches, code)
+        code, _ = cmd_check(refs)
         return code
     if args.apply:
         return cmd_apply(data, refs)

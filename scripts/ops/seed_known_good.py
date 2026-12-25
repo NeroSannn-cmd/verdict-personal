@@ -14,7 +14,7 @@ Trust gates applied to every candidate before it is allowed into the seed:
      for catalog-signed binaries, which is normal and expected).
 
 This is a DEV SEED. The authoritative production source is the NIST NSRL RDS;
-this script exists so the beta has correct positive trust for the handful of
+this script exists to give correct positive trust for the handful of
 binaries that actually come up (e.g. the real ``cmd.exe``), with zero false
 trust for anything else.
 
@@ -73,7 +73,7 @@ CANDIDATE_NAMES = [
 
 
 def _candidate_paths() -> list[Path]:
-    system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    system_root = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
     system32 = system_root / "System32"
     paths: list[Path] = []
     for name in CANDIDATE_NAMES:

@@ -105,3 +105,9 @@ def test_cmd_verify_flags_escaping_entry():
     """A ref whose `file` escapes the corpus dir must drive a hard exit (2)."""
     refs = [{"file": "../../../../etc/passwd", "license": "MIT", "content_sha256": "x"}]
     assert sync.cmd_verify(refs) == 2
+
+
+def test_script_reads_no_env_file_and_posts_nowhere() -> None:
+    source = _SYNC_PATH.read_text(encoding="utf-8")
+    assert ".env" not in source
+    assert "WEBHOOK" not in source and "discord" not in source.lower()
