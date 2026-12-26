@@ -60,10 +60,14 @@ _LABEL = r"[a-z0-9][a-z0-9-]{0,62}+(?<!-)\."
 _INNER_LABEL = rf"(?![a-z]{{2,63}}+\b){_LABEL}"
 _RE_DOMAIN_SCAN = re.compile(
     rf"\b(?:((?:{_LABEL}){{1,32}}[a-z]{{2,63}}+\b)"
+    # a label run that ends in "-", or that no dot follows, starts no domain
+    r"|[a-z0-9][a-z0-9-]*+(?:(?<=-)|(?!\.))"
     # no domain starts in 16 labels if neither they nor the next 32 can end one
     rf"|(?:{_INNER_LABEL}){{16}}+(?=(?:{_INNER_LABEL}){{32}})"
     # a label is at most 63 characters, so none starts 64 or more before a dot
-    r"|(?=[a-z0-9-]{64})[a-z0-9-]*(?=[a-z0-9-]{63})"
+    r"|(?=[a-z0-9-]{126})[a-z0-9-]*(?=[a-z0-9-]{63})"
+    # (the same, one step at a time for a short excess, where backing up is slow)
+    r"|(?:(?=[a-z0-9-]{64})[a-z0-9-])++"
     # a chain that stops within 31 labels and held no end
     rf"|(?:{_LABEL}){{1,31}}+(?!{_LABEL})"
     r"|[a-z0-9][a-z0-9-]{0,62}+(?![a-z0-9-]))",
@@ -79,6 +83,13 @@ _RE_EMAIL = re.compile(
     r"\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,126}"
     r"[A-Za-z]{2,24}\b"
 )
+
+# The same addresses are found from each "@" outwards (see _find_emails): the
+# pattern above reads the whole domain again from every place a local part could
+# start, which took over 30 s for a crafted 25 MB.
+_RE_AT = re.compile(r"@(?=[A-Za-z0-9][A-Za-z0-9-]{0,62}\.[A-Za-z0-9])")
+_RE_EMAIL_LOCAL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@")
+_RE_EMAIL_DOMAIN = re.compile(_RE_EMAIL.pattern.split("@", 1)[1])
 
 # Private / loopback / link-local: dropped at IP extraction time.
 _PRIVATE_IPV4_PREFIXES = ("0.", "127.", "10.", "192.168.")
@@ -278,6 +289,24 @@ def _find(pattern: re.Pattern[str], blob: str) -> Iterator[str]:
     return (m.group(0) for m in _matches(pattern, blob))
 
 
+def _find_emails(blob: str) -> Iterator[str]:
+    """What ``_RE_EMAIL.finditer`` finds, reading each domain once."""
+    end = 0
+    for m in _matches(_RE_AT, blob):
+        at = m.start()
+        domain = _RE_EMAIL_DOMAIN.match(blob, at + 1)
+        if not domain:
+            continue
+        # No further back than the last match, the longest local part, or an
+        # earlier "@".
+        start = max(end, at - 64)
+        start = max(start, blob.rfind("@", start, at) + 1)
+        local = _RE_EMAIL_LOCAL.search(blob, start, at + 1)
+        if local:
+            end = domain.end()
+            yield blob[local.start() : end]
+
+
 def _domain_candidates(blob: str) -> set[str]:
     """Lower-cased domain-shaped matches, found one token at a time.
 
@@ -411,7 +440,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         domains = []
 
     try:
-        emails = capped("emails", {e.lower() for e in _find(_RE_EMAIL, blob)}, _CAP_EMAIL)
+        emails = capped("emails", {e.lower() for e in _find_emails(blob)}, _CAP_EMAIL)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.email: %s", e.__class__.__name__)
         emails = []

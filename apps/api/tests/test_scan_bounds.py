@@ -168,3 +168,37 @@ def test_a_name_in_the_middle_of_a_long_token_is_found(pad: int) -> None:
     filler = "x_" * pad
     text = f" {filler}.evil-c2.example.com.{filler} "
     assert extract_from_analysis(text=text).domains == ["evil-c2.example.com"]
+
+
+def test_email_scan_finds_what_the_plain_pattern_finds() -> None:
+    rng = random.Random(11)
+    pieces = ["a", "b", "1", ".", "-", "_", "@", "@", " ", "co", "\u00e9", "%", "+", "a.", ".co",
+              "x" * 62, "y" * 70]
+    for _ in range(20_000):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 24)))
+        plain = [m.group(0) for m in ioc_extract._RE_EMAIL.finditer(text)]
+        assert list(ioc_extract._find_emails(text)) == plain, text
+
+
+def test_email_scan_across_window_edges(monkeypatch) -> None:
+    monkeypatch.setattr(ioc_extract, "_CHUNK", 64)
+    monkeypatch.setattr(ioc_extract, "_MARGIN", 128)
+    for lead in range(0, 200):
+        text = "/" * lead + "someone@mail.example.com " + "/" * 100 + "b@c.co"
+        assert list(ioc_extract._find_emails(text)) == ["someone@mail.example.com", "b@c.co"], lead
+
+
+@pytest.mark.parametrize(
+    "unit,scan",
+    [
+        ("a." * 32 + "@" + "a." * 126 + "1 ", ioc_extract._find_emails),
+        ("a-" * 32 + "@" + ("a" * 62 + ".") * 126 + "1 ", ioc_extract._find_emails),
+        ("a-" * 32 + ".aa1", ioc_extract._domain_candidates),
+    ],
+    ids=["email-many-starts", "email-long-labels", "dash-ended-labels"],
+)
+def test_a_shape_that_was_retried_from_every_position(unit: str, scan) -> None:
+    text = (unit * (4 * MiB // len(unit) + 1))[: 4 * MiB]
+    started = time.monotonic()
+    assert not list(scan(text))
+    assert time.monotonic() - started < 0.8
