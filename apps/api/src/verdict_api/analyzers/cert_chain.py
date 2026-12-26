@@ -18,11 +18,18 @@ was the real generality gap behind the SteamSetup.exe false positive: the curate
 trusted-publisher allowlist (Tier-2) is whack-a-mole and was empty in prod, so
 nothing protected the long tail of legitimately-signed software.
 
-Tier-1 is deliberately a SOFT signal. It NEVER auto-cleans. It only lets the
-verdict engine suppress community-OSINT-only / heuristic-only noise and caps the
-verdict at "suspicious". Curated-CTI known-bad on the exact hash and strong
-static red flags (YARA, code-injection import pairs, macro auto-exec) still win.
-See ``llm.analyze_chain._clamp_for_signed_software`` for how the tier is consumed.
+What the verdict engine does with it:
+
+* With NO contrary static evidence (no YARA hit, injection import pair, packed
+  or unmeasured section, macro auto-exec, execution-capable PDF, LOLBAS
+  reference, driver or suspicious kernel import), no curated known-bad hash and
+  fewer than two community sources calling something malicious, this signal
+  turns a "suspicious" or "likely_malicious" model verdict into "clean".
+* Otherwise it only caps "likely_malicious" at "suspicious", and does not even
+  do that against a curated known-bad hash or a STRONG flag (YARA, injection
+  pair, macro auto-exec, execution-capable PDF).
+
+See ``llm.analyze_chain._clamp_for_signed_software`` for the exact conditions.
 
 What ``trusted=True`` proves / does NOT prove (read before trusting it)
 ----------------------------------------------------------------------
@@ -39,16 +46,16 @@ Does NOT prove (documented non-guarantees, all intentional for v1):
     an expired leaf cert whose signing instant was anchored by an RFC-3161
     timestamp counter-signature we do not parse yet. Enforcing ``notAfter`` here
     would false-negative exactly the legit-old-installer case we are protecting.
-    Because this feeds a SOFT clamp (never auto-clean), accepting an
-    expired-but-chain-valid cert is the safe direction.
+    The cost: a file signed with an expired cert can be set "clean" when no
+    static evidence speaks against it.
   * **Revocation (CRL / OCSP) is NOT checked** — the analyzer has no network.
+    A stolen, since-revoked cert is trusted the same way.
   * **The timestamp counter-signature is NOT validated.**
   * **Per-root EKU constraints** encoded in Microsoft's ``authroot.stl`` are NOT
     applied; we accept a code-signing-EKU leaf chaining to ANY root in the
     bundle. (The bundle is Microsoft's curated trust store, so every entry is a
     real, publicly-trusted CA — but we do not distinguish "trusted for code
-    signing" from "trusted for TLS" at the root level. A soft clamp tolerates
-    this; a hard clamp must not rely on it.)
+    signing" from "trusted for TLS" at the root level.)
 
 Fail-closed contract: **never raises.** Any parse / lookup / crypto failure,
 missing bundle, or sha256-pin mismatch ⇒ ``ChainResult(trusted=False, …)``.

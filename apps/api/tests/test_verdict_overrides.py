@@ -5,6 +5,7 @@ These use the formats the real analyzers produce, not hand-simplified ones.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -121,3 +122,125 @@ async def test_community_hit_with_other_evidence_still_convicts(installed_client
     else:
         result.ioc_reputation.append(_community_hit("threatfox"))
     assert (await _run(installed_client, result)).label == "likely_malicious"
+
+
+# -- contrary static evidence stops a signature forcing 'clean' -------------- #
+
+
+def _trusted_pe(**over) -> PeInfo:
+    """Tier-2: the same signature, from a publisher on the curated allowlist."""
+    over.setdefault("signature_trust_tier", "trusted_publisher")
+    return _signed_pe().model_copy(update={"publisher_trusted": True, **over})
+
+
+def _tier1_pe(**over) -> PeInfo:
+    return _signed_pe().model_copy(update=over)
+
+
+def _sections(entropy: float) -> list[dict]:
+    return [{"name": ".text", "entropy": entropy}]
+
+
+def _lolbas() -> list[LolbasHit]:
+    return [LolbasHit(
+        binary="certutil.exe", technique_id="T1140", technique_name="Decode",
+        evidence="string",
+    )]
+
+
+# (changes to the PE, changes to the report)
+_WEAK_EVIDENCE = [
+    pytest.param({}, {"lolbas_hits": _lolbas()}, id="lolbas"),
+    pytest.param({"is_driver": True}, {}, id="driver"),
+    pytest.param(
+        {"suspicious_imports": ["ntoskrnl.exe!ZwOpenProcess"]}, {}, id="kernel-import"
+    ),
+    pytest.param(
+        {"suspicious_imports": ["HAL.dll!MmMapIoSpace"]}, {}, id="kernel-import-hal"
+    ),
+    pytest.param({"sections": _sections(7.0)}, {}, id="packed"),
+    pytest.param({"sections": [{"name": "x", "entropy": None}]}, {}, id="unmeasured"),
+]
+
+
+@pytest.mark.parametrize("make_pe", [_tier1_pe, _trusted_pe], ids=["tier1", "tier2"])
+@pytest.mark.parametrize("pe_over,parts", _WEAK_EVIDENCE)
+@pytest.mark.parametrize("label,expected", [
+    ("suspicious", "suspicious"),
+    ("likely_malicious", "suspicious"),  # the soft cap still applies
+])
+def test_contrary_evidence_stops_the_clean_clamp(make_pe, pe_over, parts, label, expected):
+    pe = make_pe().model_copy(update=pe_over)
+    result = _result(pe=pe).model_copy(update=parts)
+    new_label, _, _ = chain_mod._clamp_for_signed_software(result, label, 0.9, "s")
+    assert new_label == expected
+
+
+@pytest.mark.parametrize("pe_over", [
+    {"suspicious_imports": ["KERNEL32.dll!VirtualAllocEx", "KERNEL32.dll!CreateRemoteThread"]},
+], ids=["injection-pair"])
+def test_trusted_publisher_does_not_clear_a_strong_flag(pe_over):
+    label, conf, summary = chain_mod._clamp_for_signed_software(
+        _result(pe=_trusted_pe(**pe_over)), "likely_malicious", 0.9, "s"
+    )
+    assert (label, conf, summary) == ("likely_malicious", 0.9, "s")
+
+
+@pytest.mark.parametrize("make_pe,confidence", [(_tier1_pe, 0.8), (_trusted_pe, 0.3)])
+def test_ordinary_signed_program_is_still_cleared(make_pe, confidence):
+    """User-mode imports every program has, no packing, no LOLBAS, not a driver."""
+    pe = make_pe().model_copy(update={
+        "is_exe": True,
+        "imports": ["KERNEL32.dll", "USER32.dll"],
+        "suspicious_imports": [
+            "KERNEL32.dll!LoadLibraryW",
+            "KERNEL32.dll!GetProcAddress",
+            "KERNEL32.dll!CreateProcessW",
+        ],
+        "sections": _sections(6.999),
+    })
+    label, conf, _ = chain_mod._clamp_for_signed_software(
+        _result(pe=pe), "likely_malicious", 0.9, "s"
+    )
+    assert (label, conf) == ("clean", confidence)
+
+
+@pytest.mark.parametrize("pe,parts,expected", [
+    (_tier1_pe(), {}, "clean"),
+    (_tier1_pe(sections=_sections(7.6)), {}, "suspicious"),
+    (_tier1_pe(is_driver=True), {}, "suspicious"),
+    (_tier1_pe(), {"lolbas_hits": _lolbas()}, "suspicious"),
+], ids=["ordinary", "packed", "driver", "lolbas"])
+def test_chain_verdict_for_a_signed_file(installed_client, pe, parts, expected):  # noqa: F811
+    installed_client([
+        json.dumps({"label": "suspicious", "confidence": 0.6, "summary": "s"}),
+        "enrichment narrative",
+        "# Report",
+    ])
+    verdict = asyncio.run(
+        chain_mod.run_analyze_chain(_result(pe=pe).model_copy(update=parts))
+    )
+    assert verdict.label == expected
+    cleared = any("Tier-1.5" in s for s in verdict.decisive_signals)
+    assert cleared is (expected == "clean")
+
+
+def test_capped_trusted_publisher_is_not_logged_as_cleared(installed_client):  # noqa: F811
+    installed_client([
+        json.dumps({"label": "likely_malicious", "confidence": 0.9, "summary": "s"}),
+        "enrichment narrative",
+        "# Report",
+    ])
+    result = _result(pe=_trusted_pe(sections=_sections(7.6)))
+    verdict = asyncio.run(chain_mod.run_analyze_chain(result))
+    assert verdict.label == "suspicious"
+    assert "soft cap" in verdict.decisive_signals[0]
+    assert not any("hard clamp" in s for s in verdict.decisive_signals)
+
+
+def test_prompt_does_not_ask_for_clean_against_contrary_evidence():
+    rules = chain_mod._TRIAGE_HARD_RULES
+    assert "STILL output 'clean'" not in rules
+    assert "contrary static evidence" in rules
+    example = chain_mod._TRIAGE_FEW_SHOT_EXAMPLES.split("EXAMPLE F")[1]
+    assert '{"label":"suspicious"' in example

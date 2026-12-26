@@ -343,9 +343,9 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
                 info.publisher_trusted = trusted
                 info.publisher_name = publisher
             # GENERAL trust tier (P1 follow-up). Precedence: a curated-allowlist
-            # publisher is the strongest (Tier-2, hard clamp); else a verified
-            # signature that chains to a vendored public root is "reputably
-            # signed" (Tier-1, soft clamp). Anything else — including a verified
+            # publisher is the strongest (Tier-2); else a verified signature
+            # that chains to a vendored public root is "reputably signed"
+            # (Tier-1). Anything else — including a verified
             # signature whose chain does NOT reach a trusted root (self-signed /
             # attacker-rooted) — is "none" and grants no trust.
             if info.publisher_trusted:

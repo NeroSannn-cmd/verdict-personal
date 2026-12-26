@@ -152,17 +152,12 @@ class PeInfo(BaseModel):
     #                         vendored public root (self-signed / attacker-rooted).
     #   "reputably_signed"  — Tier-1: signature verified AND the leaf chains to a
     #                         vendored public code-signing root CA. GENERAL — any
-    #                         vendor, no allowlist. Drives a SOFT clamp only
-    #                         (suppresses community-OSINT-only / heuristic-only
-    #                         noise, caps the verdict at "suspicious", never
-    #                         auto-cleans). Yields to curated-CTI known-bad and
-    #                         strong static red flags. This is the fix for the
-    #                         long tail of legit signed software (the SteamSetup
-    #                         class), not just one binary.
+    #                         vendor, no allowlist.
     #   "trusted_publisher" — Tier-2: signature verified AND the leaf thumbprint
-    #                         is on the curated trusted-publisher allowlist. A
-    #                         HARD clamp to clean (narrow, hand-vouched). Empty in
-    #                         prod today; reserved for explicitly-vetted certs.
+    #                         is on the curated trusted-publisher allowlist.
+    #                         Narrow, hand-vouched; empty today.
+    # Either tier can set a verdict to clean, but only with no contrary static
+    # evidence; otherwise it at most caps likely_malicious at suspicious.
     # Display/audit + consumed deterministically by ``llm.analyze_chain``.
     signature_trust_tier: str = Field("none", max_length=32)
 

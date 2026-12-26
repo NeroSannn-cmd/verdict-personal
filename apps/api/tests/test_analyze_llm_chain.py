@@ -1399,30 +1399,14 @@ def test_clean_profile_yields_to_curated_known_bad():
     assert label == "suspicious"
 
 
-def test_clean_profile_packed_only_cleans_at_reduced_confidence():
-    """When a packed / high-entropy section is the ONLY static flag, the file is
-    still cleaned — but at REDUCED confidence (0.6, not 0.8) with the packing
-    DISCLOSED. Packing is normal for installers, so it must not pin a verified-
-    signed file at suspicious; the haircut reflects the un-inspectable body."""
+def test_clean_profile_does_not_clean_a_packed_file():
+    """A packed / high-entropy section is contrary static evidence: a signature
+    proves who signed the bytes, not what the packed body does."""
     pe = _reputably_signed_pe(sections=[{"name": ".text", "entropy": 7.5}])
-    label, conf, summary = chain_mod._clamp_for_reputably_signed_clean_profile(
+    out = chain_mod._clamp_for_reputably_signed_clean_profile(
         _result(pe=pe), "suspicious", 0.9, "x",
     )
-    assert label == "clean"
-    assert conf == 0.6
-    assert "packed body" in summary
-    assert "packed" in summary.lower()
-
-
-def test_clean_profile_packed_likely_malicious_also_cleans_at_reduced_conf():
-    """The packed-only haircut also lowers likely_malicious all the way to clean
-    @0.6 (a packed section is never a strong flag on a verified-signed file)."""
-    pe = _reputably_signed_pe(sections=[{"name": ".text", "entropy": 7.9}])
-    label, conf, _ = chain_mod._clamp_for_reputably_signed_clean_profile(
-        _result(pe=pe), "likely_malicious", 0.95, "x",
-    )
-    assert label == "clean"
-    assert conf == 0.6
+    assert out == ("suspicious", 0.9, "x")
 
 
 def test_clean_profile_packed_with_injection_pair_still_yields():
@@ -1485,16 +1469,15 @@ def test_dispatch_cleans_reputably_signed_clean_profile():
     assert conf == 0.8
 
 
-def test_dispatch_cleans_packed_reputably_signed_at_reduced_conf():
-    """Through the dispatcher: a reputably-signed installer whose ONLY flag is a
-    packed section is cleaned at 0.6 (the Claude/WhatsApp-installer class) — not
-    pinned at suspicious."""
+def test_dispatch_leaves_packed_reputably_signed_uncleared():
+    """Through the dispatcher: packing blocks the clean clamp, and the soft cap
+    still stops likely_malicious on packing alone."""
     pe = _reputably_signed_pe(sections=[{"name": ".text", "entropy": 7.6}])
-    label, conf, _ = chain_mod._clamp_for_signed_software(
-        _result(pe=pe), "suspicious", 0.7, "x",
-    )
-    assert label == "clean"
-    assert conf == 0.6
+    for label in ("suspicious", "likely_malicious"):
+        new_label, _, _ = chain_mod._clamp_for_signed_software(
+            _result(pe=pe), label, 0.7, "x",
+        )
+        assert new_label == "suspicious"
 
 
 def test_reputably_signed_end_to_end_caps_at_suspicious(installed_client):
@@ -1531,10 +1514,9 @@ def test_reputably_signed_end_to_end_caps_at_suspicious(installed_client):
     )
 
 
-def test_reputably_signed_packed_lone_pulse_end_to_end_cleans(installed_client):
-    """End-to-end: a packed reputably-signed installer with a LONE advisory pulse
-    (the Claude/WhatsApp-installer class) is auto-cleaned at reduced confidence —
-    packing + one community pulse no longer pins it at suspicious."""
+def test_reputably_signed_packed_lone_pulse_end_to_end_stays_suspicious(installed_client):
+    """End-to-end: a packed reputably-signed installer with a lone advisory pulse
+    keeps the model's 'suspicious'."""
     installed_client([
         json.dumps({
             "label": "suspicious",
@@ -1542,7 +1524,7 @@ def test_reputably_signed_packed_lone_pulse_end_to_end_cleans(installed_client):
             "summary": "Signed installer, packed section, one OTX pulse.",
         }),
         "enrichment narrative",
-        "# Report\n\n## TL;DR\nLegitimate signed installer (packed).\n",
+        "# Report\n\n## TL;DR\nSigned installer (packed).\n",
     ])
     rep = IocReputation(
         value="a" * 64, ioc_type="hash", source="otx", found=True,
@@ -1553,11 +1535,8 @@ def test_reputably_signed_packed_lone_pulse_end_to_end_cleans(installed_client):
         _result(pe=pe, ioc_reputation=[rep])
     ))
     assert verdict is not None
-    assert verdict.label == "clean"
-    assert verdict.confidence == 0.6
-    assert any(
-        "reputably-signed, packed body" in s for s in verdict.decisive_signals
-    )
+    assert (verdict.label, verdict.confidence) == ("suspicious", 0.6)
+    assert not any("Tier-1.5" in s for s in verdict.decisive_signals)
 
 
 # --------------------------------------------------------------------------- #

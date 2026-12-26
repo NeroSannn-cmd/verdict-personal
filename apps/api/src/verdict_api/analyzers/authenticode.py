@@ -121,9 +121,10 @@ class VerificationResult:
             issuance path validates up to a vendored public code-signing root CA
             (see :mod:`verdict_api.analyzers.cert_chain`). This is the GENERAL
             "reputably signed" (Tier-1) signal — distinct from the curated
-            thumbprint allowlist (Tier-2). It feeds a SOFT clamp only; never
-            auto-cleans. False whenever the signature didn't verify or the chain
-            doesn't reach a trusted root (self-signed / attacker-rooted).
+            thumbprint allowlist (Tier-2). With no contrary static evidence it
+            can set a verdict to clean (``llm.analyze_chain``). False whenever
+            the signature didn't verify or the chain doesn't reach a trusted root
+            (self-signed / attacker-rooted).
         chain_status: Short reason from the chain walk ("chain-trusted",
             "no-path-to-root", "leaf-not-code-signing", "roots-unavailable",
             "not-checked" when the signature itself didn't verify, …).

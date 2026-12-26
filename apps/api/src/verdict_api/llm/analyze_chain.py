@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from verdict_api import telemetry
+from verdict_api.analyzers import pe as pe_mod
 from verdict_api.config import settings
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
@@ -155,17 +156,16 @@ _TRIAGE_FEW_SHOT_EXAMPLES = (
     "\"summary\":\"Installer with a cryptographically-verified Authenticode "
     "signature chaining to a public code-signing root; no packing, no "
     "code-injection surface.\"}\n\n"
-    "EXAMPLE F — REPUTABLY-SIGNED PACKED INSTALLER (verdict: clean, lower conf)\n"
+    "EXAMPLE F — REPUTABLY-SIGNED PACKED INSTALLER (verdict: suspicious, low conf)\n"
     "  Input shape: PE installer, pe.signature_verified=true, "
     "pe.signature_trust_tier=reputably_signed, ONE packed / high-entropy section "
     "(max_section_entropy >= 7.0) but NO code-injection import pair, no YARA, "
-    "no multi-source community consensus. This is the normal "
+    "no multi-source community consensus. This is a common "
     "shape of an NSIS / Inno / electron-builder installer.\n"
-    "  Correct verdict: {\"label\":\"clean\",\"confidence\":0.6,"
-    "\"summary\":\"Reputably-signed installer chaining to a public code-signing "
-    "root; the only flag is a packed high-entropy section, normal for installers "
-    "— clean at reduced confidence as the packed body is not statically "
-    "inspectable.\"}\n"
+    "  Correct verdict: {\"label\":\"suspicious\",\"confidence\":0.3,"
+    "\"summary\":\"Reputably-signed installer with a packed high-entropy section; "
+    "likely legitimate, but the packed body cannot be inspected statically."
+    "\"}\n"
 )
 
 _TRIAGE_BASE_RATES = (
@@ -202,7 +202,7 @@ _TRIAGE_HARD_RULES = (
     "'nothing suspicious found' ALONE. (EXCEPTION: a reputably-signed binary — "
     "pe.signature_verified=true with signature_trust_tier=reputably_signed, see "
     "rule 10a — carries a cryptographically-verified POSITIVE provenance signal; "
-    "with no static red flag it CAN and SHOULD be 'clean'. That is affirmative "
+    "with no contrary static evidence (rule 10a) it CAN and SHOULD be 'clean'. That is affirmative "
     "evidence of legitimacy, not clean-by-absence, so this floor does not apply.) "
     "Otherwise weigh the affirmative signals: "
     "suspicious_imports (userland AND kernel — Zw*/Ps*/Ob*/Mm* in a driver are "
@@ -276,8 +276,9 @@ _TRIAGE_HARD_RULES = (
     "CRYPTOGRAPHICALLY verified (the PKCS#7 chain built to a trusted root and "
     "the message digest matches the file) AND its leaf cert is on our curated "
     "trusted-publisher allowlist. This cannot be forged by embedding a public "
-    "cert. The verdict MUST be capped at 'clean' (or at most low-confidence "
-    "'suspicious') and MUST NOT be 'likely_malicious' on community-reputation or "
+    "cert. The verdict is 'clean' only if there is no contrary static evidence "
+    "(listed in rule 10a), else at most low-confidence "
+    "'suspicious'; it MUST NOT be 'likely_malicious' on community-reputation or "
     "heuristic signals (packing, imports, LOLBAS, entropy, impersonation) alone. "
     "Distinguish this from the legacy signed=true / signer fields, which are a "
     "CLAIMED, unverified signature and grant NO trust. The ONE override: "
@@ -292,31 +293,26 @@ _TRIAGE_HARD_RULES = (
     "(so rule 10 does not apply). This is the common case for real installers, "
     "games, and commercial software. A cryptographically-verified signature is "
     "AFFIRMATIVE POSITIVE evidence of provenance, NOT mere 'absence of badness' — "
-    "so the rule-1a floor does not apply to such a file. Decide as follows:\n"
-    "    - If there is NO static red flag AT ALL (no YARA hit, no code-injection "
-    "import pair, no packed / high-entropy section, no OLE auto-exec, no "
-    "execution-capable PDF) AND no file_hash_known_bad AND no multi-source "
-    "community consensus (rule 8a) → the verdict SHOULD be 'clean' with HIGH "
-    "confidence (~0.8). The verified signature is the positive evidence that "
-    "makes 'clean' correct; do NOT output 'suspicious' merely because it is a "
-    "native executable. A lone advisory OSINT pulse on its own hash does NOT "
-    "block 'clean' (community feeds false-positive on real signed installers).\n"
-    "    - If the ONLY red flag is a packed / high-entropy section (and still no "
-    "file_hash_known_bad, no multi-source community consensus, and no STRONG "
-    "flag below) → STILL output 'clean', but at REDUCED confidence (~0.6), and "
-    "NAME the packing in the summary. A packed body is the normal shape of nearly "
-    "every modern installer (NSIS / Inno / electron-builder), so entropy ≥ 7.0 "
-    "has almost no discriminating power and must NOT pin a verified-signed file "
-    "at 'suspicious'. The lower confidence reflects that a signature proves "
-    "provenance, not that the packed body is statically inspectable — do not "
-    "claim spotless-grade certainty over an opaque section.\n"
-    "    - It ALWAYS YIELDS to a STRONG static red flag — a YARA detection, a "
-    "code-injection import pair (allocator + remote-thread/exec primitive), an "
-    "OLE macro auto-exec, or an execution-capable PDF — any of which (or "
-    "file_hash_known_bad=true, or ≥2 independent community sources) blocks the "
-    "auto-clean: such a file is at least 'suspicious' and, with a strong flag, "
-    "'likely_malicious'. A merely packed / high-entropy section is NOT such a "
-    "strong flag (installers pack legitimately).\n"
+    "so the rule-1a floor does not apply to such a file. Contrary static "
+    "evidence means any of: a YARA hit, a code-injection import pair (allocator "
+    "+ remote-thread/exec primitive), a packed / high-entropy section, an OLE "
+    "macro auto-exec, an execution-capable PDF, a lolbas entry, is_driver=true, "
+    "or a suspicious kernel import. Decide as follows:\n"
+    "    - If there is NO contrary static evidence AND no file_hash_known_bad AND "
+    "no multi-source community consensus (rule 8a) → the verdict SHOULD be "
+    "'clean' with HIGH confidence (~0.8). The verified signature is the positive "
+    "evidence that makes 'clean' correct; do NOT output 'suspicious' merely "
+    "because it is a native executable. A lone advisory OSINT pulse on its own "
+    "hash does NOT block 'clean' (community feeds false-positive on real signed "
+    "installers).\n"
+    "    - If there IS contrary static evidence, the signature does NOT make the "
+    "file 'clean': it proves who signed the bytes, not what they do. Judge the "
+    "evidence. A packed section, a lolbas entry, a driver or a kernel import "
+    "without a STRONG flag tops out at 'suspicious'.\n"
+    "    - A STRONG flag (a YARA detection, a code-injection import pair, an OLE "
+    "macro auto-exec, or an execution-capable PDF) is not softened by the "
+    "signature at all: such a file is at least 'suspicious' and may be "
+    "'likely_malicious'.\n"
 )
 
 _TRIAGE_SYSTEM_PROMPT = (
@@ -597,6 +593,32 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     return None
 
 
+def _contrary_static_evidence(result: AnalysisResult) -> str | None:
+    """Static evidence that a valid signature must not wave away: any of it
+    stops the signed-software clamps from setting 'clean'. Returns a label.
+
+    A static red flag (which includes a packed section), a LOLBAS reference, a
+    driver, a suspicious kernel import, or a section whose entropy was not
+    measured, so that packing cannot be ruled out. Kernel imports are matched by
+    name, so ``ntdll`` calls of the same names count too.
+    """
+    red = _static_red_flag(result)
+    if red is not None:
+        return red
+    if result.lolbas_hits:
+        return "LOLBAS reference"
+    pe = result.pe
+    if pe is None:
+        return None
+    if pe.is_driver:
+        return "kernel driver"
+    if _import_names(pe.suspicious_imports) & pe_mod._SUSPICIOUS_KERNEL_IMPORTS:
+        return "suspicious kernel import"
+    if any(s.get("entropy") is None for s in pe.sections):
+        return "section entropy not measured"
+    return None
+
+
 def _community_malicious_sources(result: AnalysisResult) -> list[str]:
     """Distinct community OSINT sources calling ANY extracted IOC malicious.
 
@@ -675,9 +697,10 @@ def _reputably_signed(result: AnalysisResult) -> bool:
     it covers the long tail of legitimately-signed software (any vendor) that
     was being convicted on weak signals (the SteamSetup false-positive class).
 
-    It drives a SOFT cap only (see :func:`_clamp_for_reputably_signed`): caps the
-    verdict at 'suspicious', never auto-cleans, and yields to curated-CTI
-    known-bad and to strong static red flags. An attacker cannot fake it by
+    With no contrary static evidence it can set the verdict to 'clean'
+    (:func:`_clamp_for_reputably_signed_clean_profile`); otherwise it only caps
+    'likely_malicious' at 'suspicious'
+    (:func:`_clamp_for_reputably_signed`). An attacker cannot fake it by
     embedding a public cert — the chain must cryptographically validate to a
     trusted root, which requires a root CA's private key.
     """
@@ -759,7 +782,8 @@ def _clamp_for_trusted_publisher(
     If the file is signed by a cryptographically-verified trusted publisher and
     there is NO curated-CTI known-bad match on the exact hash, a would-be
     likely_malicious / suspicious verdict is clamped down so the model can never
-    convict a trusted-publisher binary on community/heuristic signals alone.
+    convict a trusted-publisher binary on community signals alone. It does not
+    apply when there is contrary static evidence.
     Mirrors the prompt hard-rule, but does not rely on the model obeying it.
 
     Returns the (possibly clamped) (label, confidence, summary). When the clamp
@@ -772,13 +796,15 @@ def _clamp_for_trusted_publisher(
     # claim, not OSINT, so it still wins.
     if _file_hash_known_bad(result):
         return label, confidence, summary
+    if _contrary_static_evidence(result) is not None:
+        return label, confidence, summary
     if label not in ("likely_malicious", "suspicious"):
         return label, confidence, summary
     pub = (result.pe.publisher_name if result.pe else None) or "a trusted publisher"
     clamp_note = (
         f" [trusted-publisher exoneration: cryptographically-verified "
-        f"Authenticode signature from {pub}; not convicted on community/"
-        f"heuristic signals]"
+        f"Authenticode signature from {pub}, with no contrary static "
+        f"evidence; not convicted on community signals]"
     )
     # Cap at clean with low residual confidence. We keep it 'clean' (not
     # 'suspicious') because verified + trusted-publisher is a strong positive;
@@ -793,7 +819,8 @@ def _clamp_for_reputably_signed(
     confidence: float,
     summary: str,
 ) -> tuple[VerdictLabel, float, str]:
-    """Tier-1 SOFT cap for reputably-signed software (the GENERAL fix).
+    """SOFT cap for signed software: reputably signed (Tier-1), or a trusted
+    publisher (Tier-2) that the clamps above did not clear.
 
     When a file's Authenticode signature verifies AND chains to a vendored
     PUBLIC code-signing root (``_reputably_signed``), it is legitimately signed
@@ -822,7 +849,7 @@ def _clamp_for_reputably_signed(
     # raise a label, and never push toward clean).
     if label != "likely_malicious":
         return label, confidence, summary
-    if not _reputably_signed(result):
+    if not (_reputably_signed(result) or _publisher_exonerated(result)):
         return label, confidence, summary
     # Curated-CTI known-bad on the exact hash overrides (a trusted vendor can
     # still ship a compromised build — but that's a curated claim, not OSINT).
@@ -848,42 +875,22 @@ def _clamp_for_reputably_signed_clean_profile(
     confidence: float,
     summary: str,
 ) -> tuple[VerdictLabel, float, str]:
-    """Tier-1.5 clamp: reputably-signed + a fully clean static profile → clean.
+    """Tier-1.5 clamp: reputably-signed + no contrary static evidence → clean.
 
-    This is the fix for the residual SteamSetup false positive: even after the
-    Tier-1 soft cap stopped *likely_malicious* convictions, a verified-signed
-    installer with ZERO technical red flags was still being labelled
-    'suspicious'. That is the model obeying two colliding rules — the rule-1a
-    floor ("never clean a native executable by absence") versus the rule-10a
-    soft cap ("reputably-signed tops out at suspicious") — and pinning the result
-    at the floor. A cryptographically-verified signature chaining to a public
-    code-signing root is AFFIRMATIVE positive provenance, not an absence of
-    evidence, so 'clean' is the correct call when nothing else fires.
+    A cryptographically-verified signature chaining to a public code-signing
+    root is affirmative provenance, so an ordinary signed program with nothing
+    against it should not sit at 'suspicious' only because it is a native
+    executable.
 
-    Contract (stronger than the Tier-1 soft cap, narrower gate):
-      * Yields (no clean) when ANY of these is present: curated-CTI known-bad on
-        the exact hash, a STRONG static red flag (``_strong_static_red_flag`` —
-        YARA, code-injection import pair, OLE auto-exec, exec-capable PDF — real
-        malicious-code SHAPE, which a signature must not suppress), or
-        multi-source community consensus (≥ 2 independent community sources; a
-        lone advisory pulse does NOT block, two or more do).
-      * Otherwise cleans, with a CALIBRATED confidence that distinguishes a
-        spotless profile from a merely-packed one:
-          - SPOTLESS (no static red flag of any kind) → ``clean`` @ **0.8**.
-          - PACKED-ONLY (a packed / high-entropy section is the ONLY remaining
-            static flag — no strong flag) → ``clean`` @ **0.6**, and the packing
-            is DISCLOSED in the summary. Rationale: a packed body is the normal
-            shape of nearly every modern installer (NSIS/Inno/electron-builder),
-            so entropy ≥ 7.0 has almost no discriminating power and must not pin
-            a verified-signed file at 'suspicious' (alert fatigue). BUT a
-            signature proves provenance, NOT that the packed body is
-            inspectable (the SolarWinds / CCleaner / 3CX shape is a real cert
-            over compromised bytes), so we shave the confidence and name the
-            opacity rather than claiming a spotless-grade clean.
-      * Lowers a 'suspicious' OR 'likely_malicious' label to 'clean'. It never
-        touches a label already 'clean'/'unknown' and never raises.
+    It sets ``clean`` @ 0.8 from 'suspicious' or 'likely_malicious', and only if
+    ALL of these hold:
+      * the signature verified and chains to a public code-signing root;
+      * no curated known-bad match on the file's own hash;
+      * no contrary static evidence (:func:`_contrary_static_evidence`);
+      * fewer than two independent community sources call something malicious.
 
-    Returns the (possibly clamped) tuple; unchanged when the gate does not pass.
+    Otherwise the inputs are returned unchanged. A label already 'clean' or
+    'unknown' is never touched.
     """
     if label not in ("suspicious", "likely_malicious"):
         return label, confidence, summary
@@ -891,33 +898,17 @@ def _clamp_for_reputably_signed_clean_profile(
         return label, confidence, summary
     if _file_hash_known_bad(result):
         return label, confidence, summary
-    # A real malicious-code SHAPE (YARA, injection pair, OLE/PDF exec) is never
-    # suppressed by a valid signature. Packing/entropy is deliberately NOT in
-    # this set — it is handled below as a confidence haircut, not a block.
-    if _strong_static_red_flag(result) is not None:
+    if _contrary_static_evidence(result) is not None:
         return label, confidence, summary
     if len(_community_malicious_sources(result)) >= 2:
         return label, confidence, summary
-    # No strong flag → the only static red flag that can remain is the
-    # packed/high-entropy heuristic (the sole branch of _static_red_flag that
-    # _strong_static_red_flag omits). Distinguish spotless from packed-only.
-    packed = _static_red_flag(result)
-    if packed is None:
-        clean_note = (
-            " [reputably-signed clean profile: Authenticode signature verified "
-            "and chains to a public code-signing root, with no static red flag. "
-            "A verified signature is affirmative provenance, so 'clean' is "
-            "correct; no curated threat feed was checked]"
-        )
-        return "clean", 0.8, (summary + clean_note)[:4000]
-    packed_note = (
-        " [reputably-signed, packed body: Authenticode signature verified and "
-        f"chains to a public code-signing root; the only static flag is a {packed}"
-        " — normal for modern installers, so 'clean', but at reduced confidence "
-        "because a signature proves provenance, not that the packed body is "
-        "statically inspectable]"
+    clean_note = (
+        " [reputably-signed clean profile: Authenticode signature verified "
+        "and chains to a public code-signing root, with no contrary static "
+        "evidence. A verified signature is affirmative provenance, so 'clean' is "
+        "correct; no curated threat feed was checked]"
     )
-    return "clean", 0.6, (summary + packed_note)[:4000]
+    return "clean", 0.8, (summary + clean_note)[:4000]
 
 
 def _clamp_for_signed_software(
@@ -928,16 +919,13 @@ def _clamp_for_signed_software(
 ) -> tuple[VerdictLabel, float, str]:
     """Apply the signed-software exoneration clamps, strongest tier first.
 
-    Tier-2 (curated trusted-publisher allowlist) is a HARD clamp to clean and is
-    tried first; if it fires, we return immediately. Next the Tier-1.5 clamp
-    cleans a reputably-signed file with no STRONG static red flag (no known-bad,
-    no multi-source community consensus): a spotless profile → clean@0.8, a
-    merely-packed profile → clean@0.6 with the packing disclosed. Otherwise the
-    Tier-1 reputably-signed SOFT cap (chain-to-public-root, general) may lower a
-    likely_malicious to suspicious. All yield to curated-CTI known-bad; the
-    Tier-1.5 and soft-cap tiers additionally yield to STRONG static red flags
-    (packing is a confidence haircut in Tier-1.5, not a block). Returns the
-    (possibly clamped) (label, confidence, summary).
+    Neither clamp that sets 'clean' applies when there is contrary static
+    evidence (:func:`_contrary_static_evidence`) or a curated known-bad match.
+    Tier-2 (curated trusted publisher) is tried first, then Tier-1.5
+    (reputably signed, which also needs fewer than two community sources).
+    Failing both, the SOFT cap may lower a signed file from likely_malicious to
+    suspicious; it yields to curated known-bad and STRONG static red flags.
+    Returns the (possibly clamped) (label, confidence, summary).
     """
     new_label, new_conf, new_summary = _clamp_for_trusted_publisher(
         result, label, confidence, summary
@@ -975,34 +963,27 @@ def _make_verdict(
     signals = _decisive_signals(result, label)
     if clamped:
         # Surface which signed-software clamp fired as the first, load-bearing
-        # signal. Tier-2 (allowlist hard clamp to clean) vs Tier-1 (reputably-
-        # signed soft cap to suspicious) are materially different audit facts.
-        if _publisher_exonerated(result):
+        # signal. Clearing to clean and capping at suspicious are materially
+        # different audit facts.
+        if label != "clean":
+            if _publisher_exonerated(result):
+                note = "trusted-publisher soft cap applied (\u2192 suspicious)"
+            else:
+                note = (
+                    "reputably-signed soft cap applied "
+                    "(Tier-1, chains to public root \u2192 suspicious)"
+                )
+            signals.insert(0, note)
+        elif _publisher_exonerated(result):
             signals.insert(
                 0,
                 "trusted-publisher exoneration applied (Tier-2 hard clamp \u2192 clean)",
             )
-        elif label == "clean":
-            # Tier-1.5 cleaned a reputably-signed file. Distinguish a spotless
-            # profile (clean@0.8) from a packed-only body (clean@0.6) so the
-            # audit trail names which path fired.
-            if _static_red_flag(result) is not None:
-                signals.insert(
-                    0,
-                    "reputably-signed, packed body "
-                    "(Tier-1.5, chains to public root \u2192 clean@reduced confidence)",
-                )
-            else:
-                signals.insert(
-                    0,
-                    "reputably-signed clean profile "
-                    "(Tier-1.5, chains to public root \u2192 clean)",
-                )
         else:
             signals.insert(
                 0,
-                "reputably-signed soft cap applied "
-                "(Tier-1, chains to public root \u2192 suspicious)",
+                "reputably-signed clean profile "
+                "(Tier-1.5, chains to public root \u2192 clean)",
             )
     signals = signals[:13]
 
