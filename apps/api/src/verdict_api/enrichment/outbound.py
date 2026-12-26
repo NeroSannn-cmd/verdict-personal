@@ -17,6 +17,8 @@ import re
 import urllib.parse
 from collections.abc import Iterable
 
+from verdict_api.enrichment._tlds import IANA_TLDS
+
 _HOSTPORT = re.compile(r"(\[[^\[\]]*\]|[^\[\]:]*)(?::([0-9]{0,5}))?")
 _LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 # A last label like this makes a host an address, however it is written.
@@ -75,7 +77,10 @@ def _public_host(host: str) -> str | None:
         return name if _public_ipv4(name) else None
     if len(labels) < 2 or len(name) > 253 or not all(map(_LABEL.fullmatch, labels)):
         return None
-    if labels[-1] in _INTERNAL_SUFFIXES or name.endswith(".home.arpa"):
+    # A name that no public registry holds, such as ``.svc`` or ``.intra``, can
+    # only mean something inside a network.
+    last = labels[-1]
+    if last not in IANA_TLDS or last in _INTERNAL_SUFFIXES or name.endswith(".home.arpa"):
         return None
     for match in _SPELLED_IPV4.finditer(name):
         spelled = match.group(1).replace("-", ".")

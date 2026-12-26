@@ -66,8 +66,9 @@ With no keys set, the API sends nothing to outside services. Optional keys and w
 are listed in [`.env.example`](.env.example).
 
 Reputation lookups are off unless you turn them on. They remove userinfo, query and fragment
-from URLs and skip private and internal hosts, but URL paths are still sent and can carry
-secrets, as can any hash-length hex string in a file.
+from URLs and skip private addresses and names with no public top-level domain. Still sent: URL
+paths, which can carry secrets, any hash-length hex string in a file, and your own host names
+that look public.
 
 Reports are stored unencrypted in `apps/api/data/reports.sqlite3`. They contain filenames,
 strings and indicators from your files. Delete that file, with the app stopped, to erase them.

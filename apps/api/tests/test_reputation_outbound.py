@@ -232,3 +232,25 @@ def test_route_always_looks_up_the_upload_itself(monkeypatch):
             assert body["reputation_checked"][3:] == [_hex(i + n * 100) for i in range(3)]
             for digest in own:
                 assert any(digest in url for url in seen)
+
+
+# -- a name whose last label is no public TLD is only a name inside a network - #
+
+
+@pytest.mark.parametrize("host", [
+    "wiki.intra", "db.svc", "vault.service.consul", "nas.localnet", "jira.acme.intern",
+    "grafana.monitoring.svc", "build.prod.k8s", "a.b.notatld",
+])
+def test_names_without_a_public_tld_are_never_sent(host: str):
+    assert outbound_value("url", f"http://{host}/x?t=1") is None
+    assert outbound_value("domain", host) is None
+    bundle = IocBundle(urls=[f"http://{host}/x"], domains=[host])
+    assert reputation.reputation_candidate_values(bundle) == []
+
+
+@pytest.mark.parametrize("host", [
+    "example.com", "example.museum", "xn--e1afmkfd.xn--p1ai", "intra.example.com",
+])
+def test_names_under_a_public_tld_are_still_sent(host: str):
+    assert outbound_value("url", f"http://{host}/x") == f"http://{host}/x"
+    assert outbound_value("domain", host) == host
