@@ -452,3 +452,26 @@ def test_route_analyses_a_pe_with_a_distant_header():
     assert body["file_type"]["detected"] == "pe"
     assert body["pe"]["machine"] == "i386"
     assert time.perf_counter() - started < 20
+
+
+@pytest.mark.parametrize("prefix,kind", [
+    (b"%PDF-1.7\n", "pdf"),
+    (b"\x7fELF" + b"\0" * 60, "elf"),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 504, "ole"),
+    (_make_minimal_pe(), "pe"),
+], ids=["pdf", "elf", "ole", "pe"])
+def test_an_office_package_behind_another_type_is_noted(prefix: bytes, kind: str):
+    warnings: list[str] = []
+    result = detect(prefix + _zip((_CT, "<Types/>")), warnings)
+    assert result.detected == kind
+    assert [w for w in warnings if "follows other data" in w]
+
+
+@pytest.mark.parametrize("data", [
+    b"%PDF-1.7\n" + _zip(("readme.txt", "x")),
+    b"%PDF-1.7\n[Content_Types].xml\n%%EOF\n",
+], ids=["plain-zip-behind", "name-only"])
+def test_no_note_without_an_office_package(data: bytes):
+    warnings: list[str] = []
+    detect(data, warnings)
+    assert warnings == []

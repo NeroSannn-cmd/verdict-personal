@@ -94,7 +94,7 @@ def detect(data: bytes, warnings: list[str] | None = None) -> FileType:
     # An Office package behind other data gets no Office analysis. Say so.
     if (
         warnings is not None
-        and result.detected in ("unknown", "text", "script")
+        and result.detected not in ("ooxml", "zip")
         and data[:4] not in _ZIP_MAGICS
         and _zip_lists_content_types(data)
     ):
