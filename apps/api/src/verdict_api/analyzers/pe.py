@@ -31,8 +31,10 @@ Resource bounds:
   caps at 25 MB so this is defence-in-depth. pefile's section parsing is
   O(n_sections), unbounded if the section count is corrupt — capping the
   file size bounds the worst-case malloc.
-- _MAX_IMPORTS / _MAX_SECTIONS: cap returned list sizes for the same reason
+- _MAX_DLLS / _MAX_SECTIONS: cap returned list sizes for the same reason
   the strings extractor does — bounds the JSON response and the LLM prompt.
+  Every import is still checked against the suspicious list; pefile itself
+  stops at 8192 symbols.
 
 Reference list of suspicious imports curated from:
 - MITRE ATT&CK T1055 (Process Injection)
@@ -63,7 +65,6 @@ _MAX_PE_BYTES = 32 * 1024 * 1024
 # Truncation caps on the structured output (bound the response size and
 # the future LLM prompt budget).
 _MAX_SECTIONS = 64
-_MAX_IMPORTS_PER_DLL = 64
 _MAX_DLLS = 64
 _MAX_EXPORTS = 256
 _ENTROPY_PIECE = 1024 * 1024
@@ -272,15 +273,21 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
             pe.parse_data_directories(
                 directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
             )
-            for entry in (getattr(pe, "DIRECTORY_ENTRY_IMPORT", None) or [])[:_MAX_DLLS]:
+            # Every import is checked: a cap here would let a long list hide
+            # what follows it. Each flagged name is listed once, so the output
+            # is bounded by the size of the list it is checked against.
+            flagged: set[str] = set()
+            for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", None) or []:
                 dll_name = _decode_name(entry.dll)
-                if dll_name:
+                if dll_name and len(info.imports) < _MAX_DLLS:
                     info.imports.append(dll_name)
-                for imp in (entry.imports or [])[:_MAX_IMPORTS_PER_DLL]:
+                for imp in entry.imports or []:
                     name = _decode_name(imp.name) if imp.name else None
                     if not name:
                         continue
-                    if name.lower() in _ALL_SUSPICIOUS_IMPORTS:
+                    lowered = name.lower()
+                    if lowered in _ALL_SUSPICIOUS_IMPORTS and lowered not in flagged:
+                        flagged.add(lowered)
                         # Format as "kernel32.dll!VirtualAlloc" so the LLM
                         # prompt has the DLL context — same API name in two
                         # DLLs has very different threat implications. Kernel
