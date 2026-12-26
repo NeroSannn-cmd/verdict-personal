@@ -397,3 +397,58 @@ def test_truncated_office_file_reports_unchecked_external_targets():
             "/v1/analyze", files={"file": ("a.docx", _padded_docx(0)[:-40])}
         ).json()
     assert any("external targets were not checked" in e for e in body["errors"])
+
+
+# --------------------------------------------------------------------------- #
+# The PE header may lie anywhere in the file
+# --------------------------------------------------------------------------- #
+
+
+def _pe_at(offset: int) -> bytes:
+    """A PE that pefile parses, with its NT headers at ``offset`` (no sections)."""
+    buf = bytearray(offset + 24 + 224)
+    buf[:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, offset)
+    buf[offset : offset + 4] = b"PE\x00\x00"
+    struct.pack_into("<HHIIIHH", buf, offset + 4, 0x14C, 0, 0, 0, 0, 224, 0x102)
+    struct.pack_into("<H", buf, offset + 24, 0x10B)  # PE32
+    return bytes(buf)
+
+
+@pytest.mark.parametrize("offset", [0x40, 8188, 8192, 8196, 1_000_000])
+def test_pe_header_is_found_wherever_it_lies(offset: int):
+    r, warnings = _run(_pe_at(offset))
+    assert (r.detected, r.confidence, warnings) == ("pe", "certain", [])
+
+
+@pytest.mark.parametrize("length,expected", [(9004, "pe"), (9003, "unknown")])
+def test_pe_signature_must_lie_wholly_inside_the_file(length: int, expected: str):
+    assert _run(_pe_at(9000)[:length])[0].detected == expected
+
+
+@pytest.mark.parametrize("data", [
+    b"MZ",  # too short to hold e_lfanew
+    b"MZ" + b"\x00" * 0x3A + struct.pack("<I", 0xFFFFFFFE),  # past the end
+    b"MZ" + b"\x00" * 0x3A + struct.pack("<I", 9000) + b"\x00" * 10_000,  # nothing there
+    b"MZ" + b"\x00" * 0x3A + struct.pack("<I", 4) + b"\x00" * 64,  # inside the DOS header
+], ids=["short", "past-end", "no-signature", "low-offset"])
+def test_mz_without_a_readable_pe_header_says_so(data: bytes):
+    r, warnings = _run(data)
+    assert r.detected == "unknown"
+    assert warnings == [
+        "detect: MZ file with no readable PE header; PE analysis was not run"
+    ]
+
+
+def test_non_mz_file_gets_no_pe_warning():
+    assert _run(b"ZM" + b"\x00" * 100)[1] == []
+
+
+def test_route_analyses_a_pe_with_a_distant_header():
+    data = _pe_at(20 * 1024 * 1024)
+    with TestClient(app) as client:
+        started = time.perf_counter()
+        body = client.post("/v1/analyze", files={"file": ("a.exe", data)}).json()
+    assert body["file_type"]["detected"] == "pe"
+    assert body["pe"]["machine"] == "i386"
+    assert time.perf_counter() - started < 20

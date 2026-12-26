@@ -117,20 +117,18 @@ def _classify(data: bytes, warnings: list[str]) -> FileType:
     # Ref: Microsoft PE/COFF spec §2.1
     # ---------------------------------------------------------------- #
     if head[:2] == b"MZ":
-        # Verify the e_lfanew offset → "PE\0\0" signature. A naked MZ without
-        # the PE header is a DOS COM-style executable; nobody ships those
-        # today, classify as 'unknown' rather than mislabelling.
-        if len(head) >= 0x40:
-            try:
-                e_lfanew = int.from_bytes(head[0x3C:0x40], "little")
-                if (
-                    0x40 <= e_lfanew <= len(head) - 4
-                    and head[e_lfanew : e_lfanew + 4] == b"PE\x00\x00"
-                ):
-                    return FileType(detected="pe", magic_hex=magic_hex, confidence="certain")
-            except Exception:
-                pass
-        # MZ but no PE — treat as unknown rather than lying.
+        # The "PE\0\0" signature sits at e_lfanew, which may be anywhere in the
+        # file, so it is checked against the whole of it. A naked MZ without
+        # the PE header is a DOS executable; classify as 'unknown' rather than
+        # mislabelling.
+        if len(data) >= 0x40:
+            e_lfanew = int.from_bytes(data[0x3C:0x40], "little")
+            if (
+                0x40 <= e_lfanew <= len(data) - 4
+                and data[e_lfanew : e_lfanew + 4] == b"PE\x00\x00"
+            ):
+                return FileType(detected="pe", magic_hex=magic_hex, confidence="certain")
+        warnings.append("detect: MZ file with no readable PE header; PE analysis was not run")
         return FileType(detected="unknown", magic_hex=magic_hex, confidence="fallback")
 
     # ---------------------------------------------------------------- #
