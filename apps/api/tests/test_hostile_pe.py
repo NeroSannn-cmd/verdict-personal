@@ -6,6 +6,7 @@ import asyncio
 import io
 import os
 import struct
+import threading
 import time
 
 import httpx
@@ -73,6 +74,36 @@ def test_ordinary_sections_all_get_entropy() -> None:
 @pytest.mark.parametrize("data,expected", [(b"", 0.0), (b"a" * 100, 0.0), (b"ab" * 50, 1.0)])
 def test_entropy_values(data: bytes, expected: float) -> None:
     assert pe_mod._entropy(data) == expected
+
+
+def test_measuring_a_huge_section_does_not_stall_other_threads() -> None:
+    data = os.urandom(1024) * (25 * 1024)
+    stop = threading.Event()
+    gaps: list[float] = []
+
+    def tick() -> None:
+        last = time.monotonic()
+        while not stop.wait(0.005):
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    other = threading.Thread(target=tick)
+    other.start()
+    try:
+        time.sleep(0.05)
+        pe_mod._entropy(data)
+    finally:
+        stop.set()
+        other.join()
+    assert max(gaps) < 0.3
+
+
+@pytest.mark.parametrize("size", [1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])
+def test_entropy_is_the_same_across_piece_boundaries(size: int) -> None:
+    half = size // 2
+    assert pe_mod._entropy(b"a" * half + b"b" * half) == 1.0
+    assert pe_mod._entropy(b"a" * size) == 0.0
 
 
 async def test_health_answers_while_a_file_is_analysed(monkeypatch) -> None:

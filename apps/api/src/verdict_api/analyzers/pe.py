@@ -66,6 +66,7 @@ _MAX_SECTIONS = 64
 _MAX_IMPORTS_PER_DLL = 64
 _MAX_DLLS = 64
 _MAX_EXPORTS = 256
+_ENTROPY_PIECE = 1024 * 1024
 
 # Common malware-abused Win32 APIs. Curated, not exhaustive — additions welcome
 # but each one bloats every PE's response so be selective. Lowercase for
@@ -410,8 +411,12 @@ def _entropy(data: bytes) -> float:
         return 0.0
     n = len(data)
     ent = 0.0
-    # Counter counts in C, several times faster than a Python loop.
-    for c in Counter(data).values():
+    # Counter counts in C, several times faster than a Python loop. One call
+    # holds the interpreter lock, stalling every thread, so count in pieces.
+    counts: Counter[int] = Counter()
+    for start in range(0, n, _ENTROPY_PIECE):
+        counts.update(data[start : start + _ENTROPY_PIECE])
+    for c in counts.values():
         p = c / n
         ent -= p * math.log2(p)
     return ent
