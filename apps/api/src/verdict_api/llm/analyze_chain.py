@@ -598,8 +598,8 @@ def _contrary_static_evidence(result: AnalysisResult) -> str | None:
     stops the signed-software clamps from setting 'clean'. Returns a label.
 
     A static red flag (which includes a packed section), a LOLBAS reference, a
-    driver, a suspicious kernel import, or a section whose entropy was not
-    measured, so that packing cannot be ruled out. Kernel imports are matched by
+    driver, a suspicious kernel import, or a section whose entropy was not or may
+    not have been measured, so that packing cannot be ruled out. Kernel imports are matched by
     name, so ``ntdll`` calls of the same names count too.
     """
     red = _static_red_flag(result)
@@ -614,7 +614,8 @@ def _contrary_static_evidence(result: AnalysisResult) -> str | None:
         return "kernel driver"
     if _import_names(pe.suspicious_imports) & pe_mod._SUSPICIOUS_KERNEL_IMPORTS:
         return "suspicious kernel import"
-    if any(s.get("entropy") is None for s in pe.sections):
+    unread = len(pe.sections) >= pe_mod._MAX_SECTIONS  # the list may be cut
+    if unread or any(s.get("entropy") is None for s in pe.sections):
         return "section entropy not measured"
     return None
 

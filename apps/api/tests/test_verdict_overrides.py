@@ -244,3 +244,11 @@ def test_prompt_does_not_ask_for_clean_against_contrary_evidence():
     assert "contrary static evidence" in rules
     example = chain_mod._TRIAGE_FEW_SHOT_EXAMPLES.split("EXAMPLE F")[1]
     assert '{"label":"suspicious"' in example
+
+
+@pytest.mark.parametrize("count,expected", [(63, "clean"), (64, "suspicious")])
+def test_a_section_table_that_may_be_cut_is_not_cleared(count: int, expected: str):
+    """The analyzer lists and measures the first 64 sections only."""
+    pe = _tier1_pe(sections=[{"name": ".s", "entropy": 1.0}] * count)
+    label, _, _ = chain_mod._clamp_for_signed_software(_result(pe=pe), "suspicious", 0.6, "s")
+    assert label == expected
