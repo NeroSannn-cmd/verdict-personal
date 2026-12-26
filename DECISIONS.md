@@ -40,6 +40,11 @@
 | 2026-12-26 | Build the web app on every run and serve it with `next start` | `next dev`, or skip the build if one exists | A stale build would serve old code. Cost: some seconds at each start |
 | 2026-12-26 | Keep `*_API_KEY` variables out of the web build, web server and `pnpm install` | Pass the environment through | They run third-party code and have no use for the keys |
 | 2026-12-26 | Drop the browser's file type check | Widen its allowlist | The API takes any type, and Windows reports ZIP and script types the old list refused |
+| 2026-12-26 | Start the web app with `apps/web/server.js`, which screens each request and then calls Next (replaces `next start`) | Keep `next start` and accept the 500s and early redirects | Next answers some requests before `proxy.ts` runs. Cost: one small file of our own in front of the framework; `next dev` is not covered |
+| 2026-12-26 | Unpack bzip2 and LZMA parts ourselves, to a fixed limit (replaces leaving them unread) | Keep skipping them | The standard library's decompressors accept a maximum output, so the bound holds without losing macros |
+| 2026-12-26 | Find email addresses from each `@` outwards | Shorten the accepted domain or local part | Same matches as the pattern, checked on random input, without reading a domain once per start position |
+| 2026-12-26 | Leave a value containing `*` out of the Splunk rule, and say so in it; escape wildcards in Sigma | Rewrite the query as `where` clauses | `search` has no escape for `*`. The other formats still carry the value |
+| 2026-12-26 | Show bidirectional controls on screen as `[U+202E]`; keep them in the JSON and rule downloads | Delete them | An analyst should see that they are there, and exported evidence should be unchanged |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every

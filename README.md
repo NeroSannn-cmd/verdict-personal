@@ -30,6 +30,7 @@ If a port is taken: `uv run scripts/run.py --api-port 8081 --web-port 3001`.
   external links) and PDFs (scripts, actions, embedded files).
 - For any file, pulls out text strings and indicators (addresses, domains, URLs, hashes), runs a
   few starter YARA rules, and notes abuse of built-in Windows tools.
+- Shows these findings on the report page, which you can print or download as JSON.
 - With an Anthropic API key, a model reads that summary and gives a verdict and a written report.
   For suspicious or malicious verdicts it also offers YARA, Sigma and SIEM query rules, built by
   code from the indicators. The model writes no rule logic.
