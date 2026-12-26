@@ -14,7 +14,10 @@ whole budget stops the scan with :class:`LimitReached`.
 from __future__ import annotations
 
 import array
+import bz2
+import copy
 import io
+import lzma
 import re
 import threading
 import zipfile
@@ -43,8 +46,12 @@ MAX_ZIP_READ = 256 * MiB
 MAX_DIR_ENTRIES = 16_384
 MAX_DIR_ENTRIES_TOTAL = 4 * MAX_DIR_ENTRIES
 # ``zipfile`` honours the size asked for only for these. For bzip2 and LZMA it
-# unpacks a whole input block, which can be gigabytes. Office uses neither.
+# unpacks a whole input block, which can be gigabytes, so those are unpacked
+# here instead (see _Unpacked). Office uses neither.
 ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+_PACKED_METHODS = (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA)
+# Bytes unpacked from bzip2 and LZMA parts, per file.
+MAX_UNZIPPED = 96 * MiB
 # olevba's own pattern for this is a str, which fails on bytes.
 _ZLIB_HEADER = re.compile(rb"\x78")
 
@@ -63,6 +70,7 @@ class Budget:
         self.output = 0
         self.storages = 0
         self.zip_read = 0
+        self.unzipped = 0
         self.entries = 0
         self.notes: set[str] = set()
 
@@ -84,6 +92,11 @@ class Budget:
         self.zip_read += size
         if self.zip_read > MAX_ZIP_READ:
             self.stop("too much compressed data in ZIP parts")
+
+    def charge_unzipped(self, size: int) -> None:
+        self.unzipped += size
+        if self.unzipped > MAX_UNZIPPED:
+            self.stop("too much decompressed data in ZIP parts")
 
     def charge_entries(self, count: int) -> None:
         self.entries += count
@@ -126,6 +139,76 @@ def _inflate(data: Any, budget: Budget) -> tuple[bytes, bool]:
     return out, complete
 
 
+def _lzma_decompressor(stored: Any) -> lzma.LZMADecompressor:
+    """The decoder for a ZIP LZMA part, whose data starts with its properties.
+    The dictionary is allocated whole, so it is no larger than the output kept."""
+    header = stored.read(4)
+    props = stored.read(int.from_bytes(header[2:4], "little"))
+    if len(header) != 4 or len(props) != 5:
+        raise lzma.LZMAError("bad properties")
+    rest, lc = divmod(props[0], 9)
+    pb, lp = divmod(rest, 5)
+    size = min(int.from_bytes(props[1:], "little"), MAX_ZLIB_PART)
+    options = {"id": lzma.FILTER_LZMA1, "dict_size": size, "lc": lc, "lp": lp, "pb": pb}
+    return lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[options])
+
+
+class _Unpacked(io.RawIOBase):
+    """A bzip2 or LZMA part, unpacked only as far as it is read, and no further
+    than the part limit. A damaged part ends where the damage is."""
+
+    def __init__(self, stored: Any, method: int, budget: Budget) -> None:
+        self._stored = stored
+        self._budget = budget
+        self._size = 0
+        self._decoder: Any = None
+        self._done = False
+        try:
+            self._decoder = (
+                bz2.BZ2Decompressor()
+                if method == zipfile.ZIP_BZIP2
+                else _lzma_decompressor(stored)
+            )
+        except (lzma.LZMAError, ValueError):
+            self._damaged()
+
+    def _damaged(self) -> None:
+        self._budget.notes.add("a damaged ZIP part was only partly read")
+        self._done = True
+
+    def readable(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        self._stored.close()
+        super().close()
+
+    def read(self, size: int = -1) -> bytes:
+        out = bytearray()
+        while not self._done and (size < 0 or len(out) < size):
+            want = MiB if size < 0 else min(MiB, size - len(out))
+            # One byte past the limit tells a cut part from a whole one.
+            want = min(want, MAX_ZLIB_PART + 1 - self._size)
+            chunk = self._stored.read(64 * 1024) if self._decoder.needs_input else b""
+            if self._decoder.needs_input and not chunk:
+                break
+            try:
+                piece = self._decoder.decompress(chunk, want)
+            except (OSError, lzma.LZMAError):
+                self._damaged()
+                break
+            if self._size + len(piece) > MAX_ZLIB_PART:
+                self._budget.notes.add("a compressed part was cut")
+                piece = piece[: MAX_ZLIB_PART - self._size]
+                self._done = True
+            self._size += len(piece)
+            self._budget.charge_unzipped(len(piece))
+            out += piece
+            if self._decoder.eof:
+                self._done = True
+        return bytes(out)
+
+
 def _install_zip() -> None:
     open_part = zipfile.ZipFile.open
 
@@ -134,11 +217,18 @@ def _install_zip() -> None:
         if budget is None or mode != "r":
             return open_part(self, name, mode, pwd, force_zip64=force_zip64)
         info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
-        if info.compress_type not in ZIP_METHODS:
+        if info.compress_type not in ZIP_METHODS + _PACKED_METHODS:
             budget.notes.add("a ZIP part with unsupported compression was not read")
             # Empty, so that the parts beside it are still scanned.
             return io.BytesIO()
         budget.charge_zip(info.compress_size)
+        if info.compress_type in _PACKED_METHODS:
+            # The same entry, read as it is stored; its checksum is of the
+            # unpacked data, so it cannot be checked.
+            raw = copy.copy(info)
+            raw.compress_type, raw.file_size, raw.CRC = zipfile.ZIP_STORED, raw.compress_size, None
+            stored = open_part(self, raw, mode, pwd)
+            return _Unpacked(stored, info.compress_type, budget)
         return open_part(self, info, mode, pwd)
 
     zipfile.ZipFile.open = limited_part

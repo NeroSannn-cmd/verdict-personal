@@ -120,8 +120,9 @@ _REL_TAG_RE = re.compile(
 # An attribute name starts where a run of name characters starts. Without the
 # look-behind every position in a long run is tried, which is quadratic.
 _REL_ATTR_RE = re.compile(r"""(?<![\w:.-])([\w:.-]++)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
-# External targets that reach the network. "mhtml:" wraps a web address.
-_REMOTE_PREFIXES = ("http://", "https://", "ftp://", "ftps://", "//", "\\\\", "file:", "mhtml:")
+# External targets that reach the network, compared with "\\" read as "/",
+# since Windows takes either. "mhtml:" wraps a web address.
+_REMOTE_PREFIXES = ("http:", "https:", "ftp:", "ftps:", "smb:", "file:", "mhtml:", "//")
 _MAX_TARGET_LEN = 2048
 _MAX_RELS_URLS = 32
 
@@ -339,7 +340,8 @@ def _external_urls(raw: bytes) -> list[str]:
                 target = value.strip()
             else:
                 mode = value.lower()
-        if mode == "external" and target[:8].lower().startswith(_REMOTE_PREFIXES):
+        start = target[:8].replace("\\", "/").lower()
+        if mode == "external" and start.startswith(_REMOTE_PREFIXES):
             urls.append(target)
     return urls
 
@@ -362,11 +364,6 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
                 errors.append(f"office.rels: only the first {_MAX_ZIP_ENTRIES} parts were scanned")
             for zinfo in entries[:_MAX_ZIP_ENTRIES]:
                 if not _RELS_FILENAME_RE.search(zinfo.filename):
-                    continue
-                if zinfo.compress_type not in _olevba_limits.ZIP_METHODS:
-                    note = "office.rels: a part with unsupported compression was not read"
-                    if note not in errors:
-                        errors.append(note)
                     continue
                 limit = min(_MAX_RELS_ENTRY_BYTES, _MAX_RELS_TOTAL_BYTES - total)
                 if limit <= 0:

@@ -114,3 +114,27 @@ def test_protocol_relative_and_ftp_targets_are_reported(target: str) -> None:
 @pytest.mark.parametrize("target", ["/word/styles.xml", "styles.xml", "ftp.txt", "../a.dotm"])
 def test_a_local_external_target_is_not_reported(target: str) -> None:
     assert office._external_urls(_rel(target).encode()) == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/\\h.example.com\\t",
+        "\\/h.example.com\\t",
+        "http:\\\\h.example.com\\t.dotm",
+        "https:h.example.com/t.dotm",
+        "smb://h.example.com/share/t.dotm",
+        "SMB:\\\\h.example.com\\t",
+    ],
+)
+def test_loosely_written_network_targets_are_reported(target: str) -> None:
+    assert office._external_urls(_rel(target).encode()) == [target]
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["media/image1.png", "/word/a.xml", "\\word\\a.xml", "mailto:a@example.com",
+     "httpfiles/a.png", "/", "C:\\t.dotm"],
+)
+def test_targets_that_reach_no_network_are_not_reported(target: str) -> None:
+    assert office._external_urls(_rel(target).encode()) == []

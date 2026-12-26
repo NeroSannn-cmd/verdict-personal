@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from tests._cfb import compound_file, literal_chunk, vba_stream
-from verdict_api.analyzers import office
+from verdict_api.analyzers import _olevba_limits, office
 
 pytest.importorskip("oletools.olevba")
 
@@ -44,24 +44,66 @@ def _measured(data: bytes):
         tracemalloc.stop()
 
 
-@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
-@pytest.mark.parametrize("name", ["word/x.bin", "word/_rels/a.rels"])
-def test_a_part_that_cannot_be_read_in_bounded_memory_is_not_unpacked(
-    method: int, name: str
-) -> None:
-    data = _zip((name, bytes(64 * MiB), method))
-    _info, errors, peak = _measured(data)
-    assert peak < 16 * MiB
-    assert any("unsupported compression" in e for e in errors)
+_PACKED = [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA]
+_IDS = ["bzip2", "lzma"]
 
 
-def test_such_a_part_does_not_hide_the_macros_or_targets_beside_it() -> None:
-    data = _zip(
-        ("junk.bin", b"j" * 100, zipfile.ZIP_BZIP2),
-        ("word/vbaProject.bin", _VBA, zipfile.ZIP_DEFLATED),
-        ("word/_rels/a.rels", _REL.encode(), zipfile.ZIP_STORED),
+@pytest.mark.parametrize("method", _PACKED, ids=_IDS)
+def test_macros_and_targets_in_a_bzip2_or_lzma_part_are_found(method: int) -> None:
+    info, errors = office.analyze(
+        _zip(("word/vbaProject.bin", _VBA, method), ("word/_rels/a.rels", _REL.encode(), method))
     )
-    info, errors = office.analyze(data)
+    assert info.autoexec_triggers == ["autoopen"]
+    assert info.external_relationships == [_URL]
+    assert errors == []
+
+
+@pytest.mark.parametrize("method", _PACKED, ids=_IDS)
+@pytest.mark.parametrize("name", ["word/x.bin", "word/_rels/a.rels", "word/vbaProject.bin"])
+def test_a_bzip2_or_lzma_bomb_is_unpacked_in_bounded_memory(method: int, name: str) -> None:
+    head = _VBA[:8] if name.endswith(".bin") else b""
+    data = _zip((name, head + bytes(128 * MiB), method))
+    _info, _errors, peak = _measured(data)
+    assert peak < 80 * MiB
+
+
+@pytest.mark.parametrize("method", _PACKED, ids=_IDS)
+@pytest.mark.parametrize("extra,cut", [(0, False), (1, True)], ids=["at-limit", "over"])
+def test_the_part_limit_boundary(method: int, extra: int, cut: bool, monkeypatch) -> None:
+    body = _REL.encode()
+    body += b" " * (4096 - len(body) + extra)
+    monkeypatch.setattr(_olevba_limits, "MAX_ZLIB_PART", 4096)
+    info, errors = office.analyze(_zip(("word/_rels/a.rels", body, method)))
+    assert info.external_relationships == [_URL]
+    assert any("a compressed part was cut" in e for e in errors) is cut
+
+
+@pytest.mark.parametrize("method", _PACKED, ids=_IDS)
+def test_a_damaged_part_does_not_hide_what_is_beside_it(method: int) -> None:
+    data = bytearray(
+        _zip(
+            ("junk.bin", b"j" * 4000, method),
+            ("word/vbaProject.bin", _VBA, zipfile.ZIP_DEFLATED),
+        )
+    )
+    start = 30 + len("junk.bin") + (9 if method == zipfile.ZIP_LZMA else 0)
+    data[start : start + 12] = b"\xff" * 12
+    info, errors = office.analyze(bytes(data))
+    assert info.autoexec_triggers == ["autoopen"]
+    assert any("damaged" in e for e in errors)
+
+
+def test_a_part_with_another_compression_is_reported_and_hides_nothing() -> None:
+    data = bytearray(
+        _zip(
+            ("junk.bin", b"j" * 100, zipfile.ZIP_STORED),
+            ("word/vbaProject.bin", _VBA, zipfile.ZIP_DEFLATED),
+            ("word/_rels/a.rels", _REL.encode(), zipfile.ZIP_STORED),
+        )
+    )
+    entry = data.index(b"PK\x01\x02")
+    data[entry + 10 : entry + 12] = (9).to_bytes(2, "little")  # Deflate64
+    info, errors = office.analyze(bytes(data))
     assert info.autoexec_triggers == ["autoopen"]
     assert info.external_relationships == [_URL]
     assert any("unsupported compression" in e for e in errors)
