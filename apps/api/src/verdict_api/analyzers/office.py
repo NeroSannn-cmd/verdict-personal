@@ -177,7 +177,7 @@ def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:
     """Fill ``info``. False if olevba could not open the file."""
     # ---- OOXML external relationships pass (cheap, no olevba dep) ----
     # Even if olevba below explodes, we want this signal.
-    if data[:4] == b"PK\x03\x04":
+    if data[:2] == b"PK":
         try:
             info.external_relationships = _extract_external_relationships(data, errors)
         except Exception as e:  # noqa: BLE001
@@ -393,7 +393,8 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
                         errors.append(f"office.rels: more than {_MAX_RELS_URLS} external targets")
                         return urls
                     urls.append(url)
-    except (zipfile.BadZipFile, _olevba_limits.LimitReached):
-        # Keep the targets found so far.
-        return urls
+    except zipfile.BadZipFile:
+        errors.append("office.rels: the ZIP could not be read; external targets were not checked")
+    except _olevba_limits.LimitReached:
+        pass  # keep the targets found so far
     return urls

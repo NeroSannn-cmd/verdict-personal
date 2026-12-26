@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import io
 import struct
+import time
 import zipfile
 
 import pytest
+from fastapi.testclient import TestClient
 
 from verdict_api.analyzers.detect import detect
+from verdict_api.main import app
 
 # --------------------------------------------------------------------------- #
 # Empty / trivial
@@ -252,3 +255,145 @@ def test_magic_hex_is_first_16_bytes_in_hex():
     r = detect(payload)
     assert r.magic_hex == payload[:16].hex()
     assert len(r.magic_hex) == 32  # 16 bytes * 2 hex chars
+
+
+# --------------------------------------------------------------------------- #
+# Office detection comes from the ZIP directory, not the first 8 KB
+# --------------------------------------------------------------------------- #
+
+_CT = "[Content_Types].xml"
+_REL = (
+    '<Relationships><Relationship Id="r1" Target="http://example.com/t.dotm" '
+    'TargetMode="External"/></Relationships>'
+)
+
+
+def _zip(*parts: tuple[str, bytes | str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, body in parts:
+            zf.writestr(name, body)
+    return buf.getvalue()
+
+
+def _padded_docx(pad: int, name: str = _CT) -> bytes:
+    return _zip(
+        ("pad.bin", b"A" * pad),
+        (name, "<Types/>"),
+        ("word/_rels/settings.xml.rels", _REL),
+    )
+
+
+def _run(data: bytes):
+    warnings: list[str] = []
+    return detect(data, warnings), warnings
+
+
+@pytest.mark.parametrize("pad", [0, 8100, 8130, 8140, 8150, 8192, 100_000])
+def test_content_types_is_found_wherever_it_lies(pad: int):
+    r, warnings = _run(_padded_docx(pad))
+    assert (r.detected, r.confidence, warnings) == ("ooxml", "certain", [])
+
+
+def test_content_types_name_is_matched_without_case():
+    assert _run(_padded_docx(9000, "[content_types].XML"))[0].detected == "ooxml"
+
+
+@pytest.mark.parametrize("name", ["sub/[Content_Types].xml", "[Content_Types].xm"])
+def test_large_zip_without_the_part_stays_zip(name: str):
+    r, warnings = _run(_padded_docx(9000, name))
+    assert (r.detected, warnings) == ("zip", [])
+
+
+def test_empty_zip_is_decided():
+    r, warnings = _run(b"PK\x05\x06" + b"\x00" * 18)
+    assert (r.detected, warnings) == ("zip", [])
+
+
+@pytest.mark.parametrize("cut", [1, 40, 200])
+def test_truncated_zip_says_it_cannot_tell(cut: int):
+    r, warnings = _run(_padded_docx(9000)[:-cut])
+    assert (r.detected, r.confidence) == ("zip", "likely")
+    assert len(warnings) == 1 and "Office analysis was not run" in warnings[0]
+
+
+def test_truncated_office_file_with_the_name_up_front_is_still_analysed():
+    r, warnings = _run(_padded_docx(0)[:-40])
+    assert (r.detected, r.confidence) == ("ooxml", "likely")
+    assert len(warnings) == 1 and "may be incomplete" in warnings[0]
+
+
+def test_data_before_the_archive_does_not_hide_the_directory():
+    r, warnings = _run(b"PK\x07\x08" + b"x" * 9000 + _padded_docx(9000))
+    assert (r.detected, warnings) == ("ooxml", [])
+
+
+def test_office_package_behind_other_data_is_reported():
+    r, warnings = _run(b"just some text\n" * 10 + _padded_docx(0))
+    assert r.detected != "ooxml"
+    assert len(warnings) == 1 and "follows other data" in warnings[0]
+
+
+def test_plain_zip_behind_other_data_is_not_reported():
+    assert _run(b"just some text\n" * 10 + _zip(("a.txt", "x")))[1] == []
+
+
+def _directory_only_zip(entries: int, last: bytes = b"") -> bytes:
+    """A ZIP made of nothing but directory records, the cheapest hostile shape."""
+
+    def record(name: bytes) -> bytes:
+        head = b"PK\x01\x02" + b"\x00" * 24
+        return head + struct.pack("<3H", len(name), 0, 0) + b"\x00" * 12 + name
+
+    body = record(b"a") * entries + (record(last) if last else b"")
+    count = min(entries, 0xFFFF)
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, count, count, len(body), 4, 0)
+    return b"PK\x03\x04" + body + end
+
+
+def test_directory_walk_stops_at_its_limit_and_says_so():
+    data = _directory_only_zip(500_000, _CT.encode())  # about 23 MiB
+    started = time.perf_counter()
+    r, warnings = _run(data)
+    assert time.perf_counter() - started < 2.0
+    assert r.detected == "zip"
+    assert len(warnings) == 1 and "Office analysis was not run" in warnings[0]
+
+
+@pytest.mark.parametrize("before,expected", [(99_999, "ooxml"), (100_000, "zip")])
+def test_directory_limit_boundary(before: int, expected: str):
+    assert _run(_directory_only_zip(before, _CT.encode()))[0].detected == expected
+
+
+def test_zip64_directory_is_read():
+    parts = [(f"{i}", b"") for i in range(66_000)]
+    data = _zip(*parts, (_CT, "<Types/>"))
+    assert b"PK\x06\x06" in data[-200:]  # it really is ZIP64
+    assert _run(data)[0].detected == "ooxml"
+
+
+@pytest.mark.parametrize("data", [
+    _padded_docx(9000),
+    b"PK\x07\x08" + _padded_docx(9000),
+], ids=["padded", "spanned-marker"])
+def test_route_reports_an_external_template_behind_padding(data: bytes):
+    with TestClient(app) as client:
+        body = client.post("/v1/analyze", files={"file": ("a.docx", data)}).json()
+    assert body["file_type"]["detected"] == "ooxml"
+    assert body["ole"]["external_relationships"] == ["http://example.com/t.dotm"]
+
+
+def test_route_puts_an_undecided_zip_in_errors():
+    with TestClient(app) as client:
+        body = client.post(
+            "/v1/analyze", files={"file": ("a.docx", _padded_docx(9000)[:-40])}
+        ).json()
+    assert any(e.startswith("detect: ") for e in body["errors"])
+
+
+def test_truncated_office_file_reports_unchecked_external_targets():
+    with TestClient(app) as client:
+        body = client.post(
+            "/v1/analyze", files={"file": ("a.docx", _padded_docx(0)[:-40])}
+        ).json()
+    assert any("external targets were not checked" in e for e in body["errors"])

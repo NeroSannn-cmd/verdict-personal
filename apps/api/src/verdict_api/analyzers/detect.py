@@ -23,29 +23,89 @@ the spec reference for its magic.
 
 Returns a ``FileType`` model from ``verdict_api.schemas.analysis``. Never
 raises — an unrecognisable blob comes back as ``detected="unknown"`` with
-``confidence="fallback"``.
+``confidence="fallback"``. Where the type decides which analyser runs and it
+cannot be settled, a note is added to ``warnings``.
 """
 
 from __future__ import annotations
 
 from verdict_api.schemas.analysis import FileType
 
-# Cap how much of the file we read for detection. The longest signature
-# we look for is ~30 bytes (OOXML content-type sniff into the inner zip
-# header), and we sample 8 KB to catch shebangs / BOMs that aren't at offset 0.
-# Capping defends against quadratic-time behaviour on a multi-gig sample
-# upload — the route caps at 25 MB anyway but defence in depth.
+# Cap on the leading bytes used by the signature and text heuristics. The ZIP
+# directory is at the far end of a file, so it is read from the whole file.
 _MAX_SNIFF_BYTES = 8 * 1024
 
+_ZIP_MAGICS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_CONTENT_TYPES = b"[content_types].xml"
+# Office documents hold tens to thousands of parts. The walk of this many
+# records takes well under a second; beyond it the answer is "cannot tell".
+_MAX_DIRECTORY_ENTRIES = 100_000
 
-def detect(data: bytes) -> FileType:
-    """Classify a file by its leading bytes.
+
+def _zip_lists_content_types(data: bytes) -> bool | None:
+    """Whether the ZIP directory names ``[Content_Types].xml``, the part every
+    Office package has. None if the directory cannot be read to its end.
+
+    The end record is found as ``zipfile`` finds it, and the directory is taken
+    to end where that record starts, so data before the archive is harmless.
+    Only the fixed fields of each record are read; nothing is unpacked.
+    """
+    end = data.rfind(b"PK\x05\x06", max(0, len(data) - 0xFFFF - 22))
+    if end < 0 or end + 22 > len(data):
+        return None
+    size = int.from_bytes(data[end + 12 : end + 16], "little")
+    zip64 = end - 76  # the ZIP64 record (56 bytes) and its locator (20)
+    if (
+        zip64 >= 0
+        and data[end - 20 : end - 16] == b"PK\x06\x07"
+        and data[zip64 : zip64 + 4] == b"PK\x06\x06"
+    ):
+        size = int.from_bytes(data[zip64 + 40 : zip64 + 48], "little")
+        end = zip64
+    pos = end - size
+    if pos < 0:
+        return None
+    for _ in range(_MAX_DIRECTORY_ENTRIES):
+        if pos >= end:
+            break
+        if pos + 46 > end or data[pos : pos + 4] != b"PK\x01\x02":
+            return None
+        name_len = int.from_bytes(data[pos + 28 : pos + 30], "little")
+        extra_len = int.from_bytes(data[pos + 30 : pos + 32], "little")
+        comment_len = int.from_bytes(data[pos + 32 : pos + 34], "little")
+        if (
+            name_len == len(_CONTENT_TYPES)
+            and data[pos + 46 : pos + 46 + name_len].lower() == _CONTENT_TYPES
+        ):
+            return True
+        pos += 46 + name_len + extra_len + comment_len
+    return False if pos == end else None
+
+
+def detect(data: bytes, warnings: list[str] | None = None) -> FileType:
+    """Classify a file.
 
     Args:
-        data: full file contents OR the leading portion (>= 64 bytes ideal).
-            Anything past _MAX_SNIFF_BYTES is ignored for detection but we
-            still record the magic_hex from the first 16 bytes.
+        data: full file contents.
+        warnings: notes about analysis that could not be ruled in or out are
+            appended here.
     """
+    result = _classify(data, warnings if warnings is not None else [])
+    # An Office package behind other data gets no Office analysis. Say so.
+    if (
+        warnings is not None
+        and result.detected in ("unknown", "text", "script")
+        and data[:4] not in _ZIP_MAGICS
+        and _zip_lists_content_types(data)
+    ):
+        warnings.append(
+            "detect: an Office package follows other data in this file; "
+            "Office analysis was not run"
+        )
+    return result
+
+
+def _classify(data: bytes, warnings: list[str]) -> FileType:
     if not data:
         return FileType(detected="unknown", magic_hex="", confidence="fallback")
 
@@ -84,17 +144,27 @@ def detect(data: bytes) -> FileType:
     # ---------------------------------------------------------------- #
     # ZIP — covers OOXML (docx/xlsx/pptx), JAR, APK, EPUB, generic zip
     # Magic: PK\x03\x04 (or PK\x05\x06 for empty, PK\x07\x08 for spanned)
-    # Distinguish OOXML by looking for [Content_Types].xml in the central dir
-    # we have in head; if we can't see it (large zip), fall back to 'zip'.
+    # OOXML is a zip whose directory lists [Content_Types].xml. The name may
+    # also show up in the first bytes, which still counts if the directory is
+    # damaged or says otherwise.
     # Ref: PKWARE APPNOTE §4.3.7
     # ---------------------------------------------------------------- #
-    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
-        # Cheap OOXML sniff — Word/Excel/PowerPoint all start their zip with
-        # `[Content_Types].xml` as the first stored entry. Match the filename
-        # bytes in the local file header region.
-        if b"[Content_Types].xml" in head:
-            return FileType(detected="ooxml", magic_hex=magic_hex, confidence="certain")
-        return FileType(detected="zip", magic_hex=magic_hex, confidence="certain")
+    if head[:4] in _ZIP_MAGICS:
+        listed = _zip_lists_content_types(data)
+        confidence = "likely" if listed is None else "certain"
+        if listed or b"[Content_Types].xml" in head:
+            if listed is None:
+                warnings.append(
+                    "detect: the ZIP directory could not be read; Office analysis "
+                    "may be incomplete"
+                )
+            return FileType(detected="ooxml", magic_hex=magic_hex, confidence=confidence)
+        if listed is None:
+            warnings.append(
+                "detect: the ZIP directory could not be read, so this may be an "
+                "Office document; Office analysis was not run"
+            )
+        return FileType(detected="zip", magic_hex=magic_hex, confidence=confidence)
 
     # ---------------------------------------------------------------- #
     # PDF — %PDF-1.x

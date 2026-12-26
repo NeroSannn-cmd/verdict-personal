@@ -240,8 +240,9 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
     """Every synchronous step of an analysis. Called in a worker thread."""
     with _analysis_slots:
         # 2. Detect file type.
+        detect_notes: list[str] = []
         try:
-            file_type = detect_mod.detect(data)
+            file_type = detect_mod.detect(data, detect_notes)
         except Exception as e:  # noqa: BLE001
             logger.warning("analyze: detect raised: %s", e.__class__.__name__)
             file_type = FileType(
@@ -257,6 +258,7 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             file_type,
             text,
         )
+        errors[:0] = detect_notes
 
         # 4. The file's OWN digests. They join the hashes sent to reputation
         # lookups only; the displayed ``iocs`` keep listing extracted indicators.
