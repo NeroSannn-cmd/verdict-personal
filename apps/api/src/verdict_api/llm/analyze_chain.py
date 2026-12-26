@@ -297,7 +297,8 @@ _TRIAGE_HARD_RULES = (
     "evidence means any of: a YARA hit, a code-injection import pair (allocator "
     "+ remote-thread/exec primitive), a packed / high-entropy section, an OLE "
     "macro auto-exec, an execution-capable PDF, a lolbas entry, is_driver=true, "
-    "a suspicious kernel import, or a behaviour marker (behavior_markers). Decide as follows:\n"
+    "a suspicious kernel import, a behaviour marker (behavior_markers), or "
+    "analysis_incomplete=true. Decide as follows:\n"
     "    - If there is NO contrary static evidence AND no file_hash_known_bad AND "
     "no multi-source community consensus (rule 8a) → the verdict SHOULD be "
     "'clean' with HIGH confidence (~0.8). The verified signature is the positive "
@@ -593,6 +594,16 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     return None
 
 
+# Errors after which evidence may be missing, so its absence means nothing.
+_UNMEASURED_ERRORS = (
+    "pe.file_header:", "pe.optional_header:", "pe.sections:", "pe.imports:", "yara.match:",
+)
+
+
+def _analysis_incomplete(result: AnalysisResult) -> bool:
+    return any(e.startswith(_UNMEASURED_ERRORS) for e in result.errors)
+
+
 def _contrary_static_evidence(result: AnalysisResult) -> str | None:
     """Static evidence that a valid signature must not wave away: any of it
     stops the signed-software clamps from setting 'clean'. Returns a label.
@@ -600,8 +611,9 @@ def _contrary_static_evidence(result: AnalysisResult) -> str | None:
     A static red flag (which includes a packed section), a LOLBAS reference, a
     behaviour marker found in the file's text, a driver, a suspicious kernel
     import, or a section whose entropy was not or may not have been measured, so
-    that packing cannot be ruled out. Kernel imports are matched by name, so
-    ``ntdll`` calls of the same names count too.
+    that packing cannot be ruled out; or an error saying part of the file was not
+    analysed. Kernel imports are matched by name, so ``ntdll`` calls of the same
+    names count too.
     """
     red = _static_red_flag(result)
     if red is not None:
@@ -610,6 +622,8 @@ def _contrary_static_evidence(result: AnalysisResult) -> str | None:
         return "LOLBAS reference"
     if result.behavior_markers:
         return "behaviour marker"
+    if _analysis_incomplete(result):
+        return "part of the file was not analysed"
     pe = result.pe
     if pe is None:
         return None
@@ -1317,6 +1331,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
         f"{lolbas_line}"
         # Fixed catalogue literals, never the sample's own bytes.
         f"behavior_markers={result.behavior_markers[:16] or 'none'}\n"
+        f"analysis_incomplete={str(_analysis_incomplete(result)).lower()}\n"
         f"pe={pe_block}\n"
         f"ole={ole_block}\n"
         f"pdf={pdf_block}\n"

@@ -92,3 +92,40 @@ def test_each_suspicious_name_is_listed_once():
 def test_ordinary_imports_are_not_flagged():
     info, errors = pe_mod.analyze(build_import_pe([("kernel32.dll", filler(200))]))
     assert (info.suspicious_imports, errors) == ([], [])
+
+
+# -- what could not be read is reported, never taken as absent ---------------- #
+
+ONE = [("kernel32.dll", ["Sleep"])]
+_IMPORTS_GAP = "pe.imports: the import tables were not read in full"
+_SECTIONS_GAP = "pe.sections: the section table was not read in full"
+
+
+@pytest.mark.parametrize("data,expected", [
+    (build_import_pe(import_rva=0x00F00000), _IMPORTS_GAP),
+    (build_import_pe(import_rva=0x1100), _IMPORTS_GAP),  # declared, but empty
+    # One DLL whose names are unreadable is dropped by pefile without an error.
+    (build_import_pe([*ONE, ("x.dll", ["bad name!"])]), _IMPORTS_GAP),
+    # More than pefile will read.
+    (build_import_pe([("kernel32.dll", filler(9000))]), _IMPORTS_GAP),
+    (build_import_pe(declared_sections=0) + b"\x5a" * 65536, _SECTIONS_GAP),
+    (build_import_pe(ONE, declared_sections=3), _SECTIONS_GAP),
+    (build_import_pe()[:0x200], "pe.sections: a section lies outside the file"),
+], ids=[
+    "bad-rva", "empty-table", "dropped-dll", "too-many", "no-sections",
+    "short-table", "section-outside",
+])
+def test_a_partly_read_file_is_reported(data: bytes, expected: str):
+    _, errors = pe_mod.analyze(data)
+    assert expected in errors
+
+
+@pytest.mark.parametrize("data", [
+    build_import_pe(),  # declares no import table at all
+    build_import_pe(ONE),
+    build_import_pe([("kernel32.dll", filler(4000))]),
+    build_import_pe([(f"d{i}.dll", filler(1, f"D{i}")) for i in range(100)]),
+], ids=["no-imports", "one", "many-names", "many-dlls"])
+def test_a_fully_read_file_reports_nothing(data: bytes):
+    _, errors = pe_mod.analyze(data)
+    assert errors == []

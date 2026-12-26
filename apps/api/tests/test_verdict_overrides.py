@@ -10,13 +10,20 @@ import json
 
 import pytest
 
+from verdict_api.analyzers import pe as pe_mod
 from verdict_api.llm import analyze_chain as chain_mod
 from verdict_api.schemas.analysis import CtiHit, IocReputation, LolbasHit, PeInfo
 
+from ._pe import build_import_pe
 from .test_analyze_llm_chain import _result, installed_client  # noqa: F401
 
 MD5 = "1" * 32
 SHA1 = "2" * 40
+
+
+_SIGNATURE = {
+    "signed": True, "signature_verified": True, "signature_trust_tier": "reputably_signed",
+}
 
 
 def _signed_pe(imports: list[str] | None = None) -> PeInfo:
@@ -284,3 +291,43 @@ def test_the_model_is_told_about_behaviour_markers(markers, line):
     result = _result(pe=_tier1_pe()).model_copy(update={"behavior_markers": markers})
     assert line in chain_mod._build_triage_prompt(result)
     assert "behaviour marker" in chain_mod._TRIAGE_HARD_RULES
+
+
+@pytest.mark.parametrize("make_pe", [_tier1_pe, _trusted_pe], ids=["tier1", "tier2"])
+@pytest.mark.parametrize("error", [
+    "pe.imports: the import tables were not read in full",
+    "pe.imports: PEFormatError",
+    "pe.sections: the section table was not read in full",
+    "pe.optional_header: AttributeError",
+    "pe.file_header: AttributeError",
+    "yara.match: TimeoutError",
+])
+def test_unmeasured_evidence_is_not_cleared(make_pe, error):
+    result = _result(pe=make_pe()).model_copy(update={"errors": [error]})
+    label, _, _ = chain_mod._clamp_for_signed_software(result, "likely_malicious", 0.9, "s")
+    assert label == "suspicious"
+
+
+@pytest.mark.parametrize("error", [
+    "pe.exports: PEFormatError",  # exports are not evidence either way
+    "ioc_extract: urls cut to 64 of 70",
+    "detect: an Office package follows other data in this file; Office analysis was not run",
+])
+def test_an_unrelated_error_does_not_stop_the_clamp(error):
+    result = _result(pe=_tier1_pe()).model_copy(update={"errors": [error]})
+    label, _, _ = chain_mod._clamp_for_signed_software(result, "likely_malicious", 0.9, "s")
+    assert label == "clean"
+
+
+def test_a_bad_import_directory_is_not_cleared_end_to_end():
+    info, errors = pe_mod.analyze(build_import_pe(import_rva=0x00F00000))
+    pe = info.model_copy(update=_SIGNATURE)
+    result = _result(pe=pe).model_copy(update={"errors": errors})
+    label, _, _ = chain_mod._clamp_for_signed_software(result, "likely_malicious", 0.9, "s")
+    assert label == "suspicious"
+    assert "analysis_incomplete=true" in chain_mod._build_triage_prompt(result)
+
+
+def test_a_complete_analysis_says_so_to_the_model():
+    prompt = chain_mod._build_triage_prompt(_result(pe=_tier1_pe()))
+    assert "analysis_incomplete=false" in prompt

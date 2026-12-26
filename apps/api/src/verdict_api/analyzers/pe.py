@@ -33,8 +33,9 @@ Resource bounds:
   file size bounds the worst-case malloc.
 - _MAX_DLLS / _MAX_SECTIONS: cap returned list sizes for the same reason
   the strings extractor does — bounds the JSON response and the LLM prompt.
-  Every import is still checked against the suspicious list; pefile itself
-  stops at 8192 symbols.
+  Every import pefile reads is checked against the suspicious list. It counts
+  both thunk tables against 8192, so past about 4,000 imports the file is
+  reported as not read in full.
 
 Reference list of suspicious imports curated from:
 - MITRE ATT&CK T1055 (Process Injection)
@@ -68,6 +69,7 @@ _MAX_SECTIONS = 64
 _MAX_DLLS = 64
 _MAX_EXPORTS = 256
 _ENTROPY_PIECE = 1024 * 1024
+_IMPORT_DESCRIPTOR = 20
 
 # Common malware-abused Win32 APIs. Curated, not exhaustive — additions welcome
 # but each one bloats every PE's response so be selective. Lowercase for
@@ -242,6 +244,11 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
             measured: dict[tuple[int, int], float] = {}
             budget = 2 * len(data)
             skipped = 0
+            outside = False
+            # pefile drops what it cannot read, so compare with the header.
+            declared = pe.FILE_HEADER.NumberOfSections
+            if not declared or len(pe.sections) != declared:
+                errors.append("pe.sections: the section table was not read in full")
             for sec in (pe.sections or [])[:_MAX_SECTIONS]:
                 name = _decode_section_name(sec.Name)
                 key = (int(sec.PointerToRawData), int(sec.SizeOfRawData))
@@ -250,6 +257,7 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
                     raw_data = sec.get_data()
                     budget -= len(raw_data)
                     ent = measured[key] = _entropy(raw_data) if raw_data else 0.0
+                    outside = outside or (bool(key[1]) and not raw_data)
                 elif ent is None:
                     skipped += 1
                 info.sections.append(
@@ -260,6 +268,8 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
                         "entropy": None if ent is None else round(ent, 3),
                     }
                 )
+            if outside:
+                errors.append("pe.sections: a section lies outside the file")
             if skipped:
                 errors.append(
                     f"pe.sections: entropy skipped for {skipped} overlapping sections"
@@ -270,6 +280,7 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
         # ---- Imports + suspicious-import flagging ----
         try:
             # fast_load=True skipped this — pull it now.
+            seen_warnings = len(pe.get_warnings())
             pe.parse_data_directories(
                 directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
             )
@@ -293,6 +304,17 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
                         # DLLs has very different threat implications. Kernel
                         # routines surface as "ntoskrnl.exe!ZwOpenProcess".
                         info.suspicious_imports.append(f"{dll_name}!{name}")
+            # pefile stops early or drops a DLL without raising.
+            if any(
+                "import" in w.lower() and not w.startswith("Imported symbols contain")
+                for w in pe.get_warnings()[seen_warnings:]
+            ) or not _all_descriptors_read(
+                pe,
+                "IMAGE_DIRECTORY_ENTRY_IMPORT",
+                _IMPORT_DESCRIPTOR,
+                len(getattr(pe, "DIRECTORY_ENTRY_IMPORT", None) or []),
+            ):
+                errors.append("pe.imports: the import tables were not read in full")
         except Exception as e:  # noqa: BLE001
             errors.append(f"pe.imports: {e.__class__.__name__}")
 
@@ -380,6 +402,24 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _all_descriptors_read(pe: Any, directory: str, size: int, read: int) -> bool:
+    """Whether every descriptor of a declared import table was read. A file that
+    declares no table is complete; a declared table that yields nothing is not.
+    """
+    import pefile  # type: ignore[import-untyped]
+
+    index = pefile.DIRECTORY_ENTRY[directory]
+    directories = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    rva = directories[index].VirtualAddress if index < len(directories) else 0
+    if not rva:
+        return True
+    # One past what was read must be the null descriptor.
+    for number in range(read + 1):
+        if not pe.get_data(rva + number * size, size).strip(b"\0"):
+            return number == read and read > 0
+    return False
 
 
 def _decode_section_name(raw: Any) -> str:
