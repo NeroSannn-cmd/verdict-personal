@@ -331,3 +331,10 @@ def test_a_bad_import_directory_is_not_cleared_end_to_end():
 def test_a_complete_analysis_says_so_to_the_model():
     prompt = chain_mod._build_triage_prompt(_result(pe=_tier1_pe()))
     assert "analysis_incomplete=false" in prompt
+
+
+def test_the_reputably_signed_prompt_line_agrees_with_rule_10a():
+    prompt = chain_mod._build_triage_prompt(_result(pe=_tier1_pe()))
+    line = next(x for x in prompt.splitlines() if "VERIFIED_REPUTABLY_SIGNED" in x)
+    assert "cap at suspicious" not in line
+    assert "'clean' only with no contrary static evidence" in line

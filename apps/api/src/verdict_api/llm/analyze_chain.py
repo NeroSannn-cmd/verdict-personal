@@ -1255,9 +1255,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
         and pe.signature_trust_tier == "reputably_signed"
     ):
         # Tier-1 (GENERAL): verified signature chaining to a PUBLIC code-signing
-        # root, but the vendor is not on our curated allowlist. Gates rule 10a:
-        # cap at 'suspicious', do NOT convict likely_malicious on community/
-        # heuristic signals alone, but YIELD to a strong static red flag.
+        # root, but the vendor is not on our curated allowlist. Gates rule 10a.
         sig_who = pe.signer or "unknown-signer"
         signature_trust_line = (
             "signature_trust=VERIFIED_REPUTABLY_SIGNED "
@@ -1265,7 +1263,8 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
             f"status={pe.signature_status or 'verified'} "
             "(cryptographically-verified Authenticode chaining to a public "
             "code-signing root, vendor NOT on the curated allowlist — rule 10a "
-            "soft cap applies: cap at suspicious, yield to strong static flags)\n"
+            "applies: 'clean' only with no contrary static evidence and no "
+            "multi-source consensus; a strong static flag is not softened)\n"
         )
     elif pe is not None:
         signature_trust_line = (
