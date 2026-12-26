@@ -37,3 +37,4 @@ next-env.d.ts
 *.p12
 *.db
 *.sqlite*
+CLAUDE.local.md
