@@ -9,9 +9,12 @@ const { scripts, dependencies } = JSON.parse(
 ) as { scripts: Record<string, string>; dependencies: Record<string, string> };
 
 test("dev and start listen on 127.0.0.1 only", () => {
-  for (const name of ["dev", "start"]) {
-    assert.match(scripts[name] ?? "", /^next (dev|start) -H 127\.0\.0\.1 --port 3000$/);
-  }
+  assert.equal(scripts.dev, "next dev -H 127.0.0.1 --port 3000");
+  assert.equal(scripts.start, "node server.js --port 3000");
+  const server = readFileSync(new URL("../server.js", import.meta.url), "utf-8");
+  assert.match(server, /const HOST = "127\.0\.0\.1";/);
+  assert.match(server, /\.listen\(port, HOST,/);
+  assert.match(server, /server\.on\("upgrade", .*socket\.destroy\(\)/);
 });
 
 test("no HSTS, no image optimiser, and the frame and sniffing headers stay", async () => {

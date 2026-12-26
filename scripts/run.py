@@ -473,7 +473,7 @@ def _serve(supervisor: Supervisor, tools: dict[str, str], envs: Envs, args) -> N
     )
     wait_healthy("API", f"http://{HOST}:{args.api_port}/health", api)
     web = supervisor.start(
-        [tools["node"], str(NEXT_BIN), "start", "-H", HOST, "--port", str(args.web_port)],
+        [tools["node"], "server.js", "--port", str(args.web_port)],
         WEB_DIR,
         envs.web,
     )
