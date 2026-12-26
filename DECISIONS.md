@@ -31,6 +31,7 @@
 | 2026-12-26 | Put time or count limits inside olefile, `zipfile` and pypdf (PDF walk: 5 s) | Replace the libraries, or a subprocess | Smallest change. Cost: tied to library internals |
 | 2026-12-26 | Split `PowerShell_DownloadString` into two rule files with one rule name, patterns unchanged, and report it once | Bound the slow pattern's `.*` | A timeout on one pattern no longer loses the other, and no detection logic is rewritten |
 | 2026-12-26 | Read long tokens whole for domains, skipping stretches with no dot in reach | Keep reading only the ends | The ends-only rule missed names and could report cut ones |
+| 2026-12-26 | Pin patched transitive web packages with exact `pnpm.overrides`; keep `minimatch` 9.x with two moderate advisories | Move to `minimatch` 11 | 11 is a new major for lint tooling that only reads this repo's own patterns. Cost: exact pins must be raised by hand |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every

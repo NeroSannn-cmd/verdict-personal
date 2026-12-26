@@ -9,35 +9,23 @@
     "start": "next start",
     "lint": "eslint --max-warnings 0",
     "check-types": "next typegen && tsc --noEmit",
-    "cf:build": "node scripts/cf-build-with-wrangler-vars.mjs",
-    "cf:preview": "opennextjs-cloudflare preview",
-    "cf:upload": "opennextjs-cloudflare upload",
-    "cf:promote": "wrangler versions deploy --yes",
-    "cf:smoke": "node ../../scripts/deploy/web_postpromote_smoke.mjs",
     "test": "node --test \"lib/**/*.test.ts\""
   },
   "dependencies": {
-    "@clerk/nextjs": "^6.39.3",
-    "@neondatabase/serverless": "^1.1.0",
-    "@repo/ui": "workspace:*",
-    "next": "16.2.6",
+    "next": "16.4.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^9.0.1",
     "rehype-sanitize": "^6.0.0",
-    "remark-gfm": "^4.0.0",
-    "stripe": "^17.5.0",
-    "zod": "^4.3.6"
+    "remark-gfm": "^4.0.0"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^1.17.1",
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.15.3",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "eslint": "^9.39.1",
-    "typescript": "5.9.2",
-    "wrangler": "^4.59.1"
+    "typescript": "5.9.2"
   }
 }

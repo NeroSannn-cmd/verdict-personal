@@ -15,11 +15,32 @@
   },
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.9.0"
   },
   "pnpm": {
     "overrides": {
-      "esbuild": ">=0.28.1"
+      "cross-spawn": "7.1.1",
+      "sharp": "0.35.5",
+      "postcss": "8.5.23",
+      "nanoid": "3.3.18",
+      "source-map-js": "1.2.2",
+      "brace-expansion@1": "1.1.21",
+      "brace-expansion@2": "2.1.7",
+      "minimatch@3": "3.1.4",
+      "minimatch@9": "9.0.9",
+      "flatted": "3.4.2",
+      "js-yaml": "4.3.2",
+      "picomatch@2": "2.3.2",
+      "picomatch@4": "4.0.4",
+      "ajv@6": "6.14.0",
+      "semver@6": "6.3.2",
+      "semver@7": "7.8.6",
+      "@humanfs/node": "0.16.8",
+      "@swc/helpers": "0.5.23",
+      "@emnapi/runtime": "1.11.3",
+      "@humanfs/core": "0.19.2",
+      "@humanfs/types": "0.15.0",
+      "baseline-browser-mapping": "2.11.0"
     }
   }
 }
