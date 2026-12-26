@@ -7,7 +7,7 @@ read one way only is not sent.
 
 Limits: names are not resolved, so a public-looking name that points inside a
 network is still sent; URL paths are sent as they are; and any hex string the
-length of a hash is taken for one unless it sits in a URL's stripped parts.
+length of a hash is taken for one unless it sits in an address's stripped parts.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ from verdict_api.enrichment._tlds import IANA_TLDS
 
 _HOSTPORT = re.compile(r"(\[[^\[\]]*\]|[^\[\]:]*)(?::([0-9]{0,5}))?")
 _LABEL = re.compile(r"[a-z0-9_-]{1,63}")
+# Longer than any address worth looking up; it is not taken apart.
+_MAX_URL = 8192
 # A last label like this makes a host an address, however it is written.
 _NUMBER = re.compile(r"0x[0-9a-f]*|[0-9]+")
 _HEX_DIGEST = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
@@ -95,7 +97,7 @@ def _public_host(host: str) -> str | None:
 
 def _public_url(url: str) -> str | None:
     """``scheme://host[:port]/path`` for a public host, else None."""
-    if any(c.isspace() or not c.isprintable() for c in url):
+    if len(url) > _MAX_URL or any(c.isspace() or not c.isprintable() for c in url):
         return None
     try:
         parts = urllib.parse.urlsplit(url)

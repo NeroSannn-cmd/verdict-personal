@@ -43,7 +43,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 # --------------------------------------------------------------------------- #
 # Primitive blocks
@@ -197,6 +197,17 @@ class IocBundle(BaseModel):
     urls: list[str] = Field(default_factory=list)
     hashes: list[str] = Field(default_factory=list)
     emails: list[str] = Field(default_factory=list)
+
+    # Hashes that sit in a part of an address that may hold a credential. They
+    # are reported like the others and never sent. Not stored or returned.
+    _held_hashes: frozenset[str] = PrivateAttr(default=frozenset())
+
+    @property
+    def held_hashes(self) -> frozenset[str]:
+        return self._held_hashes
+
+    def hold_back(self, hashes: frozenset[str]) -> None:
+        self._held_hashes = hashes
 
 
 class YaraHit(BaseModel):

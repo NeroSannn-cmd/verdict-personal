@@ -24,6 +24,7 @@ from verdict_api.enrichment._os_artifacts import (
     shared_library_bases,
 )
 from verdict_api.enrichment._tlds import IANA_TLDS
+from verdict_api.enrichment.outbound import url_secrets
 from verdict_api.schemas.analysis import IocBundle, OleInfo, PdfInfo, PeInfo, StringHit
 
 logger = logging.getLogger("verdict.enrichment.ioc_extract")
@@ -257,6 +258,10 @@ _CHUNK = 256 * 1024
 # How far past its window a match may run before it is read again without a limit.
 _MARGIN = 4096
 _MAX_VALUE_LEN = 2048
+# Anything written like an address, long enough to hold a hash: after "scheme:",
+# or, with no scheme, after exactly two slashes. And the scheme in front of one.
+_RE_ADDRESS = re.compile(r"//(?:(?<=://)|(?<![/:]//)(?!/))[^\s\"'<>]{32,}")
+_RE_SCHEME_END = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,31}:$")
 
 
 def _matches(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
@@ -287,6 +292,14 @@ def _matches(pattern: re.Pattern[str], text: str) -> Iterator[re.Match[str]]:
 
 def _find(pattern: re.Pattern[str], blob: str) -> Iterator[str]:
     return (m.group(0) for m in _matches(pattern, blob))
+
+
+def _addresses(blob: str) -> Iterator[str]:
+    """Each address in ``blob`` at its full length, with its scheme if any."""
+    for m in _matches(_RE_ADDRESS, blob):
+        start = m.start()
+        scheme = _RE_SCHEME_END.search(blob, max(0, start - 33), start)
+        yield blob[scheme.start() if scheme else start : m.end()]
 
 
 def _find_emails(blob: str) -> Iterator[str]:
@@ -445,7 +458,7 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         logger.debug("ioc_extract.email: %s", e.__class__.__name__)
         emails = []
 
-    return IocBundle(
+    bundle = IocBundle(
         ipv4=ipv4,
         ipv6=ipv6,
         domains=domains,
@@ -453,6 +466,16 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         hashes=hashes,
         emails=emails,
     )
+    # Read from the text, not from ``urls``: that list is http(s) only, capped
+    # and cut short.
+    if hashes:
+        try:
+            secrets = url_secrets(_addresses(blob))
+            bundle.hold_back(frozenset(h for h in hashes if h in secrets))
+        except Exception as e:  # noqa: BLE001 — send none rather than guess
+            logger.debug("ioc_extract.held: %s", e.__class__.__name__)
+            bundle.hold_back(frozenset(hashes))
+    return bundle
 
 
 # --------------------------------------------------------------------------- #

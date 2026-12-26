@@ -441,7 +441,9 @@ def _select_candidates(
         for value in sorted(values):
             if taken >= _MAX_PER_TYPE or len(out) >= _MAX_IOCS:
                 return
-            if ioc_type == "hash" and value.lower() in secrets:
+            if ioc_type == "hash" and (
+                value.lower() in secrets or value.lower() in bundle.held_hashes
+            ):
                 continue
             sent = outbound_value(ioc_type, value)
             if sent is None or (ioc_type, sent) in seen:

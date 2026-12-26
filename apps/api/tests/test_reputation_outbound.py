@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from verdict_api.enrichment import reputation
+from verdict_api.enrichment.ioc_extract import _bundle_from_blob
 from verdict_api.enrichment.outbound import outbound_value
 from verdict_api.main import app
 from verdict_api.schemas.analysis import IocBundle
@@ -254,3 +255,72 @@ def test_names_without_a_public_tld_are_never_sent(host: str):
 def test_names_under_a_public_tld_are_still_sent(host: str):
     assert outbound_value("url", f"http://{host}/x") == f"http://{host}/x"
     assert outbound_value("domain", host) == host
+
+
+# -- tokens in addresses that the URL list does not carry --------------------- #
+
+
+def _selected(text: str) -> list[tuple[str, str]]:
+    return [(c.ioc_type, c.value) for c in reputation._select_candidates(_bundle_from_blob(text))]
+
+
+@pytest.mark.parametrize("text", [
+    f"postgres://admin:{TOKEN}@db.example.com/x",
+    f"ftp://admin:{TOKEN}@example.com/x",
+    f"redis://:{TOKEN}@example.com:6379",
+    f"wss://example.com/s?key={TOKEN}",
+    f"ftp://example.com/{TOKEN}",
+    f"//example.com/a?token={TOKEN}",
+    f"//user:{TOKEN.upper()}@example.com/",
+    f"http://wiki.intra/a?token={TOKEN}",
+    "http://example.com/" + "a" * 2100 + f"?token={TOKEN}",
+    "http://example.com/" + "a" * 9000 + f"?token={TOKEN}",
+    "x " * 200_000 + f"ftp://u:{TOKEN}@example.com/",
+    f'<a href="ftp://u:{TOKEN}@example.com/">',
+    f"token {TOKEN} and then ftp://u:{TOKEN}@example.com/",
+    f"file:///srv/app?token={TOKEN}",
+], ids=[
+    "postgres", "ftp-userinfo", "redis", "wss-query", "ftp-path", "scheme-relative",
+    "scheme-relative-userinfo", "internal-host", "past-the-cut", "very-long", "late",
+    "quoted", "also-bare", "no-host",
+])
+def test_a_token_in_any_address_is_not_sent_as_a_hash(text: str):
+    bundle = _bundle_from_blob(text)
+    assert TOKEN in bundle.hashes  # the report still lists it
+    assert ("hash", TOKEN) not in _selected(text)
+
+
+@pytest.mark.parametrize("text", [
+    f"the sample hash is {TOKEN}",
+    f"// {TOKEN}",
+    f"see http://example.com/{TOKEN}",  # a path that is sent anyway
+    f"////////{TOKEN}",  # a row of slashes is not an address
+    f"http://example.com/a?x=1 {TOKEN}",
+    f"ftp://example.com/x\n{TOKEN}",
+])
+def test_a_hash_outside_the_stripped_parts_is_still_looked_up(text: str):
+    assert ("hash", TOKEN) in _selected(text)
+
+
+def test_the_held_back_list_is_not_part_of_the_report():
+    bundle = _bundle_from_blob(f"ftp://u:{TOKEN}@example.com/")
+    assert set(bundle.model_dump()) == {
+        "ipv4", "ipv6", "domains", "urls", "hashes", "emails",
+    }
+
+
+def test_route_does_not_send_a_database_password(monkeypatch):
+    seen: list[str] = []
+
+    def _handler(method, url, kw):
+        seen.append(json.dumps([url, kw.get("params"), kw.get("json"), kw.get("data")]))
+        return _Resp(body={"pulse_info": {"count": 1, "pulses": []}})
+
+    _install(monkeypatch, _handler)
+    with TestClient(app) as client:
+        data = f"DATABASE_URL=postgres://admin:{TOKEN}@db.example.com/x\n".encode()
+        body = client.post("/v1/analyze", files={"file": ("a.txt", data)}).json()
+    assert TOKEN in body["iocs"]["hashes"]
+    assert TOKEN not in body["reputation_checked"]
+    assert body["sha256"] in body["reputation_checked"]
+    assert seen and TOKEN not in " ".join(seen)
