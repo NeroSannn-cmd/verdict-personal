@@ -23,6 +23,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -45,6 +46,13 @@ _HOW_TO_INSTALL = {
     "node": "Install Node.js 20.9 or newer from https://nodejs.org/ and open a new terminal.",
     "pnpm": "Run 'corepack enable' (it comes with Node.js), then open a new terminal.",
 }
+# Environment variables that hold credentials, by name. The API gets them; the
+# install, the build and the web server do not.
+_CREDENTIAL = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)$|^(ANTHROPIC|AWS|AZURE)_"
+)
+# The installers' own, for a private package registry.
+_INSTALLER_PREFIXES = ("UV_", "NPM_", "PNPM_", "COREPACK_")
 # What Windows reports for a process that Ctrl+C ended.
 _WINDOWS_CTRL_C_EXIT = 0xC000013A
 
@@ -164,10 +172,14 @@ def child_envs(base: Mapping[str, str], api_port: int, web_port: int) -> Envs:
         api["WEB_URL"] = f"http://{HOST}:{web_port}"
     # The web side and its install scripts have no use for the API's keys.
     install = {
-        k: v for k, v in api.items() if not k.upper().endswith("_API_KEY") and k != "NODE_ENV"
+        k: v
+        for k, v in api.items()
+        if k != "NODE_ENV"
+        and (k.upper().startswith(_INSTALLER_PREFIXES) or not _CREDENTIAL.search(k.upper()))
     }
     install["NEXT_TELEMETRY_DISABLED"] = "1"
-    web = {**install, "NODE_ENV": "production", "VERDICT_API_URL": f"http://{HOST}:{api_port}"}
+    web = {k: v for k, v in install.items() if not _CREDENTIAL.search(k.upper())}
+    web |= {"NODE_ENV": "production", "VERDICT_API_URL": f"http://{HOST}:{api_port}"}
     return Envs(api, install, web)
 
 
@@ -237,6 +249,86 @@ def _join_kill_on_close_job() -> object:
             "servers could not be cleaned up reliably."
         )
     return job
+
+
+def uv_ancestor(pid: int, table: Mapping[int, tuple[int, str]]) -> int | None:
+    """The ``uv`` that runs this Python process, from ``{pid: (parent, name)}``.
+    Only other Python processes (a venv's launcher) may lie between."""
+    seen = {pid}
+    while pid in table:
+        pid = table[pid][0]
+        if pid in seen or pid not in table:
+            return None
+        seen.add(pid)
+        name = table[pid][1].lower()
+        if name == "uv.exe":
+            return pid
+        if name != "python.exe":
+            return None
+    return None
+
+
+def _process_table() -> dict[int, tuple[int, str]]:
+    """Windows: every process as ``{pid: (parent, executable name)}``."""
+    import ctypes
+    from ctypes import wintypes
+
+    class _Entry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == wintypes.HANDLE(-1).value:
+        return {}
+    table: dict[int, tuple[int, str]] = {}
+    entry = _Entry()
+    entry.dwSize = ctypes.sizeof(entry)
+    try:
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            table[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return table
+
+
+def exit_when_process_ends(pid: int) -> bool:
+    """Windows: end this process when ``pid`` ends. False if it cannot be
+    watched. The job object then ends every child of this process."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+
+    def wait() -> None:
+        if kernel32.WaitForSingleObject(handle, 0xFFFFFFFF) == 0:  # INFINITE
+            with contextlib.suppress(OSError):
+                say("The uv process that started Verdict was ended. Stopping.")
+            os._exit(1)
+
+    threading.Thread(target=wait, daemon=True).start()
+    return True
 
 
 class Supervisor:
@@ -425,6 +517,10 @@ def main(argv: list[str]) -> int:
         tools = find_tools()
         check_ports(args.api_port, args.web_port)
         supervisor = Supervisor()
+        # Ending only the outer "uv run" (from Task Manager, say) would otherwise
+        # leave both servers running.
+        if os.name == "nt" and (uv := uv_ancestor(os.getpid(), _process_table())):
+            exit_when_process_ends(uv)
         _serve(supervisor, tools, child_envs(os.environ, args.api_port, args.web_port), args)
     except KeyboardInterrupt:
         interrupted = True

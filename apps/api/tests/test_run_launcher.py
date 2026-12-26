@@ -346,3 +346,75 @@ def test_shutdown_waits_only_if_the_children_were_asked_to_stop(
     monkeypatch.setattr(launcher, "_is_windows", lambda: os_name == "nt")
     launcher.main([])
     assert (graces[0] > 0) is waits
+
+
+# --- credentials under other names ------------------------------------------- #
+
+_CREDENTIALS = [
+    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "AWS_SECRET_ACCESS_KEY", "AZURE_CLIENT_ID",
+    "GITHUB_TOKEN", "DB_PASSWORD", "MY_SECRET", "SIGNING_KEY", "GOOGLE_APPLICATION_CREDENTIALS",
+]
+_ORDINARY = ["PATH", "HTTP_PROXY", "KEYBOARD_LAYOUT", "TOKENIZERS_PARALLELISM", "SSH_AUTH_SOCK"]
+
+
+def test_web_side_gets_no_credential_under_any_usual_name():
+    base = {name: "synthetic" for name in [*_CREDENTIALS, *_ORDINARY]}
+    envs = launcher.child_envs(base, 8080, 3000)
+    for env in (envs.install, envs.web):
+        assert [n for n in _CREDENTIALS if n in env] == []
+        assert [n for n in _ORDINARY if n not in env] == []
+    assert [n for n in _CREDENTIALS if n not in envs.api] == []
+
+
+def test_only_the_install_keeps_the_package_registry_tokens():
+    base = {"NPM_TOKEN": "synthetic", "UV_INDEX_MIRROR_PASSWORD": "synthetic"}
+    envs = launcher.child_envs(base, 8080, 3000)
+    assert base.items() <= envs.install.items()
+    assert not set(base) & set(envs.web)
+
+
+# --- the uv that started the launcher ---------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "table,expected",
+    [
+        ({10: (9, "python.exe"), 9: (8, "uv.exe")}, 9),
+        # through the venv's python.exe, which starts the real one
+        ({10: (9, "python.exe"), 9: (8, "python.exe"), 8: (7, "UV.EXE")}, 8),
+        # not started by uv: a uv further up is none of its business
+        ({10: (9, "python.exe"), 9: (8, "pwsh.exe"), 8: (7, "uv.exe")}, None),
+        ({10: (9, "python.exe")}, None),
+        ({10: (10, "python.exe")}, None),
+    ],
+    ids=["direct", "trampoline", "shell", "gone", "loop"],
+)
+def test_finding_the_uv_that_runs_the_launcher(table, expected):
+    assert launcher.uv_ancestor(10, table) == expected
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the watch is for Windows")
+def test_the_launcher_ends_when_the_watched_process_is_killed():
+    parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    script = textwrap.dedent(
+        f"""
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("v", {str(LAUNCHER)!r})
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["v"] = module
+        spec.loader.exec_module(module)
+        assert module.exit_when_process_ends({parent.pid})
+        print("watching", flush=True)
+        time.sleep(60)
+        """
+    )
+    child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "watching"
+        assert child.poll() is None
+        parent.kill()
+        assert child.wait(timeout=10) == 1
+    finally:
+        for process in (parent, child):
+            process.kill()
+            process.wait()
