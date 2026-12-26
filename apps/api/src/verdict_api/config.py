@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
 
     # Where the web app is; generated rules link to the report there.
-    web_url: str = "http://127.0.0.1:3000"
+    verdict_web_url: str = "http://127.0.0.1:3000"
 
     # SQLite file holding finished reports. A relative path is taken from the
     # directory the API is started in.
@@ -64,13 +64,13 @@ class Settings(BaseSettings):
                 raise ValueError("each allowed origin must start with http:// or https://")
         return value
 
-    @field_validator("web_url")
+    @field_validator("verdict_web_url")
     @classmethod
     def _local_web_url(cls, value: str) -> str:
         # Written into rule files, so nothing but a local origin.
         match = re.fullmatch(r"http://(?:localhost|127\.0\.0\.1):([0-9]{1,5})", value)
         if not match or not 1 <= int(match[1]) <= 65535:
-            raise ValueError("web_url must be http://127.0.0.1:PORT or http://localhost:PORT")
+            raise ValueError("verdict_web_url must be a local http origin with a port")
         return value
 
     @field_validator("report_db_path")

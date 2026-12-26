@@ -437,7 +437,7 @@ def _report_url(result: AnalysisResult) -> str | None:
     """The web report for this analysis; None if it was not saved."""
     if not result.analysis_id:
         return None
-    return f"{settings.web_url}/report/{result.analysis_id}"
+    return f"{settings.verdict_web_url}/report/{result.analysis_id}"
 
 
 def _review_note(result: AnalysisResult) -> str:

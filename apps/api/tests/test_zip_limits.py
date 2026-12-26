@@ -136,3 +136,18 @@ def test_a_part_listed_thousands_of_times_is_not_read_every_time(name: str) -> N
     _info, errors = office.analyze(data)
     assert time.monotonic() - started < 10
     assert any("ZIP" in e for e in errors)
+
+
+@pytest.mark.parametrize("method", _PACKED, ids=_IDS)
+@pytest.mark.parametrize("extra,cut", [(0, False), (1, True)], ids=["at-limit", "over"])
+def test_the_number_of_packed_parts_opened_is_bounded(
+    method: int, extra: int, cut: bool, monkeypatch
+) -> None:
+    # Each open costs a whole compressed block, however little is read.
+    # A part is opened three times over one scan, so two parts fit.
+    monkeypatch.setattr(_olevba_limits, "MAX_PACKED_OPENS", 6)
+    parts = [(f"word/_rels/{i}.rels", _REL.encode(), method) for i in range(2 + extra)]
+    info, errors = office.analyze(_zip(*parts, ("word/vbaProject.bin", _VBA, zipfile.ZIP_DEFLATED)))
+    # The parts Office can really write are still scanned.
+    assert info.autoexec_triggers == ["autoopen"]
+    assert any("too many bzip2 or LZMA parts" in e for e in errors) is cut

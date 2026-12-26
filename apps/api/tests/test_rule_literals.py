@@ -74,7 +74,7 @@ def test_formats_with_literal_quoted_strings_keep_the_value() -> None:
 
 
 def test_rules_link_to_the_configured_web_app(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "web_url", "http://127.0.0.1:13131")
+    monkeypatch.setattr(settings, "verdict_web_url", "http://127.0.0.1:13131")
     rules = _rules([_PLAIN])
     for fmt in ("yara", "sigma", "spl", "sentinel"):
         assert f"http://127.0.0.1:13131/report/{_ID}" in rules[fmt].content, fmt
@@ -83,7 +83,7 @@ def test_rules_link_to_the_configured_web_app(monkeypatch) -> None:
 
 @pytest.mark.parametrize("url", ["http://localhost:1", "http://127.0.0.1:65535"])
 def test_web_url_accepts_a_local_origin(url: str) -> None:
-    assert Settings(web_url=url).web_url == url
+    assert Settings(verdict_web_url=url).verdict_web_url == url
 
 
 @pytest.mark.parametrize(
@@ -99,4 +99,4 @@ def test_web_url_accepts_a_local_origin(url: str) -> None:
 )
 def test_web_url_refuses_anything_else(url: str) -> None:
     with pytest.raises(ValidationError):
-        Settings(web_url=url)
+        Settings(verdict_web_url=url)

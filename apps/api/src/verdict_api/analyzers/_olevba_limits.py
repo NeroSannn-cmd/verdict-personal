@@ -52,6 +52,9 @@ ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _PACKED_METHODS = (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA)
 # Bytes unpacked from bzip2 and LZMA parts, per file.
 MAX_UNZIPPED = 96 * MiB
+# Opens of bzip2 and LZMA parts, per file. Each decodes a whole block, however
+# little is read, so the bytes above do not bound the time.
+MAX_PACKED_OPENS = 256
 # olevba's own pattern for this is a str, which fails on bytes.
 _ZLIB_HEADER = re.compile(rb"\x78")
 
@@ -71,6 +74,7 @@ class Budget:
         self.storages = 0
         self.zip_read = 0
         self.unzipped = 0
+        self.packed_opens = 0
         self.entries = 0
         self.notes: set[str] = set()
 
@@ -223,6 +227,10 @@ def _install_zip() -> None:
             return io.BytesIO()
         budget.charge_zip(info.compress_size)
         if info.compress_type in _PACKED_METHODS:
+            budget.packed_opens += 1
+            if budget.packed_opens > MAX_PACKED_OPENS:
+                budget.notes.add("too many bzip2 or LZMA parts; the rest were not read")
+                return io.BytesIO()
             # The same entry, read as it is stored; its checksum is of the
             # unpacked data, so it cannot be checked.
             raw = copy.copy(info)
