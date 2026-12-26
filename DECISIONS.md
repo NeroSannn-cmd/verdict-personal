@@ -35,6 +35,10 @@
 | 2026-12-26 | Show model-written links and images as text, with the address beside it | Allow `http` links, block only `javascript:` and `data:` | The sample can steer the model, so a link could lead to the malware's own server. Cost: advisory links in the summary are copied, not clicked |
 | 2026-12-26 | Leave `/api/proxy` out of `proxy.ts` and check Host and Origin in the handler | Raise `proxyClientMaxBodySize` | Next buffers bodies that pass through `proxy.ts` and silently truncates them at the limit |
 | 2026-12-26 | The web server accepts a request only from `localhost` or `127.0.0.1`, with no `Origin` or its own | A configured allowlist | Nothing to configure, and another local port is not trusted |
+| 2026-12-26 | One launcher, `scripts/run.py`, standard library only, run by `uv` | A shell script per system, turbo, or Docker | One file for Windows and POSIX, no new dependency. No command goes through a shell; only two port numbers are taken from the user |
+| 2026-12-26 | On Windows put the launcher in a kill-on-close job object; on POSIX give each child its own process group | `taskkill /T` on the children | A job also catches grandchildren whose parent has exited, and a launcher that is killed outright. POSIX has no equal, so `kill -9` there leaves the servers |
+| 2026-12-26 | Build the web app on every run and serve it with `next start` | `next dev`, or skip the build if one exists | A stale build would serve old code. Cost: some seconds at each start |
+| 2026-12-26 | Keep `*_API_KEY` variables out of the web build, web server and `pnpm install` | Pass the environment through | They run third-party code and have no use for the keys |
 | 2026-12-26 | Drop the browser's file type check | Widen its allowlist | The API takes any type, and Windows reports ZIP and script types the old list refused |
 
 ## Dependencies (2026-12-25)
