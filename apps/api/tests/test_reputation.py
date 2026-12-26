@@ -72,36 +72,36 @@ def test_allowed_rejects_everything_else(url, host):
 # --------------------------------------------------------------------------- #
 def test_select_candidates_priority_order():
     bundle = IocBundle(
-        ipv4=["1.1.1.1"], domains=["evil.test"], urls=["https://x.test/a"],
+        ipv4=["1.1.1.1"], domains=["evil.example.com"], urls=["https://x.example.com/a"],
         hashes=["a" * 64], emails=["a@b.test"],
     )
     out = reputation._select_candidates(bundle)
     # hashes first, then ipv4, ipv6, domains, urls. Emails never enriched.
-    assert out[0] == ("hash", "a" * 64)
-    assert ("ipv4", "1.1.1.1") in out
-    assert not any(t == "email" for t, _ in out)
+    assert (out[0].ioc_type, out[0].value) == ("hash", "a" * 64)
+    assert any((c.ioc_type, c.value) == ("ipv4", "1.1.1.1") for c in out)
+    assert not any(c.ioc_type == "email" for c in out)
 
 
 def test_select_candidates_caps_total_and_per_type():
     bundle = IocBundle(
-        ipv4=[f"10.0.0.{i}" for i in range(20)],
-        domains=[f"d{i}.test" for i in range(20)],
+        ipv4=[f"8.8.4.{i}" for i in range(20)],
+        domains=[f"d{i}.example.com" for i in range(20)],
     )
     out = reputation._select_candidates(bundle)
     assert len(out) <= reputation._MAX_IOCS
-    assert sum(1 for t, _ in out if t == "ipv4") <= reputation._MAX_PER_TYPE
+    assert sum(1 for c in out if c.ioc_type == "ipv4") <= reputation._MAX_PER_TYPE
 
 
 def test_candidate_values_returns_queried_values_when_active():
     # _keys_and_flag (autouse) has the flag ON + all keys set.
     bundle = IocBundle(
-        ipv4=["1.1.1.1"], domains=["evil.test"], hashes=["a" * 64], emails=["a@b.test"],
+        ipv4=["1.1.1.1"], domains=["evil.example.com"], hashes=["a" * 64], emails=["a@b.test"],
     )
     vals = reputation.reputation_candidate_values(bundle)
     # Mirrors _select_candidates: the queried VALUES (no types), emails excluded.
-    assert "1.1.1.1" in vals and "evil.test" in vals and "a" * 64 in vals
+    assert "1.1.1.1" in vals and "evil.example.com" in vals and "a" * 64 in vals
     assert "a@b.test" not in vals
-    assert vals == [v for _t, v in reputation._select_candidates(bundle)]
+    assert vals == [c.value for c in reputation._select_candidates(bundle)]
 
 
 def test_candidate_values_empty_when_flag_off(monkeypatch):
@@ -261,14 +261,14 @@ async def test_otx_emits_only_with_pulses(monkeypatch):
         ]}})
 
     _install(monkeypatch, _hit)
-    out = await reputation.enrich_reputation(IocBundle(domains=["evil.test"]))
+    out = await reputation.enrich_reputation(IocBundle(domains=["evil.example.com"]))
     assert len(out) == 1 and out[0].source == "otx" and "Emotet" in out[0].malware
 
     def _no_pulse(method, url, kw):
         return _Resp(body={"pulse_info": {"count": 0, "pulses": []}})
 
     _install(monkeypatch, _no_pulse)
-    out = await reputation.enrich_reputation(IocBundle(domains=["clean.test"]))
+    out = await reputation.enrich_reputation(IocBundle(domains=["clean.example.com"]))
     assert out == []
 
 
@@ -344,7 +344,7 @@ async def test_threatfox_match(monkeypatch):
         return _Resp(body={"query_status": "no_results"})  # urlhaus miss
 
     _install(monkeypatch, _h)
-    out = await reputation.enrich_reputation(IocBundle(domains=["c2.test"]))
+    out = await reputation.enrich_reputation(IocBundle(domains=["c2.example.com"]))
     tf = [r for r in out if r.source == "threatfox"]
     assert len(tf) == 1 and tf[0].malicious is True
     assert "Cobalt Strike" in tf[0].malware and tf[0].score == 75
@@ -368,7 +368,7 @@ async def test_urlhaus_match(monkeypatch):
         return _Resp(body={"query_status": "no_results"})  # threatfox miss
 
     _install(monkeypatch, _h)
-    out = await reputation.enrich_reputation(IocBundle(urls=["http://bad.test/x"]))
+    out = await reputation.enrich_reputation(IocBundle(urls=["http://bad.example.com/x"]))
     uh = [r for r in out if r.source == "urlhaus"]
     assert len(uh) == 1 and uh[0].malicious is True
     assert uh[0].source_trust == "community"

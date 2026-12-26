@@ -65,6 +65,10 @@ inside a hostile file can try to steer it.
 With no keys set, the API sends nothing to outside services. Optional keys and what each sends
 are listed in [`.env.example`](.env.example).
 
+Reputation lookups are off unless you turn them on. They remove userinfo, query and fragment
+from URLs and skip private and internal hosts, but URL paths are still sent and can carry
+secrets, as can any hash-length hex string in a file.
+
 Reports are stored unencrypted in `apps/api/data/reports.sqlite3`. They contain filenames,
 strings and indicators from your files. Delete that file, with the app stopped, to erase them.
 

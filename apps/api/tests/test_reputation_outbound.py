@@ -1,0 +1,168 @@
+"""What is allowed to leave the machine for a reputation service.
+
+Every lookup is stubbed. Public addresses here are the well-known resolver
+addresses the other tests use: a documentation range would rightly be refused.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from verdict_api.enrichment import reputation
+from verdict_api.enrichment.outbound import outbound_value
+from verdict_api.schemas.analysis import IocBundle
+
+from .test_reputation import _install, _Resp
+
+TOKEN = "ab" * 16
+
+
+@pytest.fixture(autouse=True)
+def _keys_and_flag(monkeypatch):
+    monkeypatch.setattr(reputation.settings, "analyze_reputation_enabled", True)
+    for name in ("abuseipdb_api_key", "otx_api_key", "abuse_ch_api_key"):
+        monkeypatch.setattr(reputation.settings, name, "stub")
+
+
+@pytest.mark.parametrize("url,sent", [
+    ("http://example.com/a/b", "http://example.com/a/b"),
+    ("http://user:pw@example.com/a?k=v#frag", "http://example.com/a"),
+    ("https://user@example.com:8443/", "https://example.com:8443/"),
+    ("HTTPS://Example.COM./A", "https://example.com/A"),
+    ("http://a@b@example.com/x", "http://example.com/x"),
+    ("http://example.com?k=v", "http://example.com"),
+    ("http://example.com#frag", "http://example.com"),
+    ("http://1.1.1.1/x?y", "http://1.1.1.1/x"),
+    ("http://[2606:4700:4700::1111]:80/x", "http://[2606:4700:4700::1111]:80/x"),
+    ("http://xn--bcher-kva.example.com/", "http://xn--bcher-kva.example.com/"),
+])
+def test_urls_are_stripped(url: str, sent: str):
+    assert outbound_value("url", url) == sent
+
+
+@pytest.mark.parametrize("host", [
+    # private, loopback, link-local, reserved, shared, multicast, documentation
+    "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1", "127.0.0.1",
+    "127.255.255.254", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+    "240.0.0.1", "255.255.255.255", "198.18.0.1", "192.0.2.1", "203.0.113.5",
+    # the same addresses written other ways
+    "2130706433", "0x7f000001", "0x7f.0.0.1", "0177.0.0.1", "127.1", "127.0.1",
+    "010.0.0.1", "127.000.000.001", "127.0.0.1.", "%31%32%37.0.0.1",
+    "\uff11\uff12\uff17.0.0.1", "127\u30020\u30020\u30021", "0", "3232235777",
+    "[::1]", "[::]", "[fe80::1]", "[fe80::1%25eth0]", "[fc00::1]", "[fd12:3456::1]",
+    "[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[::ffff:1.1.1.1]", "[::127.0.0.1]",
+    "[64:ff9b::a00:1]", "[2002:a00:1::1]", "[2001:db8::1]", "[ff02::1]",
+    # names that only mean something inside a network
+    "localhost", "LOCALHOST.", "intranet", "printer.local", "db.internal",
+    "nas.lan", "router.home.arpa", "1.0.168.192.in-addr.arpa", "wiki.corp",
+    "a.localhost", "x.intranet", "box.localdomain", "tv.home", "vault.private",
+    "c2.test", "c2.invalid", "host.example", "a..example.com", "-",
+    # public names that spell out an internal address
+    "10.0.0.5.nip.io", "app-192-168-1-10.sslip.io",
+])
+def test_hosts_that_are_never_sent(host: str):
+    assert outbound_value("url", f"http://user:pw@{host}/x") is None
+    assert outbound_value("domain", host.strip("[]")) is None
+
+
+@pytest.mark.parametrize("url", [
+    "http://example.com\\@10.0.0.1/",  # parsers disagree about the backslash
+    "http://10.0.0.1\\@example.com/",
+    "http://user:pa?ss@10.0.0.1/",
+    "http://admin:se/cret@example.com/",
+    "http://exa mple.com/",
+    "http://example.com:99999/",
+    "http://[::1/",
+    "http:///path",
+    "ftp://example.com/",
+    "http://::1/",
+    "http://example.com:\uff18\uff10/",  # full-width digits as a port
+])
+def test_unreadable_urls_are_not_sent(url: str):
+    assert outbound_value("url", url) is None
+
+
+@pytest.mark.parametrize("ioc_type,value,sent", [
+    ("ipv4", "8.8.8.8", "8.8.8.8"),
+    ("ipv4", "172.32.0.1", "172.32.0.1"),  # just outside 172.16/12
+    ("ipv4", "100.128.0.1", "100.128.0.1"),  # just outside 100.64/10
+    ("ipv4", "10.1.1.1", None),
+    ("ipv6", "2606:4700:4700::1111", "2606:4700:4700::1111"),
+    ("ipv6", "::ffff:10.0.0.1", None),
+    ("ipv6", "fec0::1", None),
+    ("ipv6", "not:an:address", None),
+    ("domain", "Example.COM", "example.com"),
+    ("domain", "sub.example.com", "sub.example.com"),
+    ("hash", "a" * 64, "a" * 64),
+    ("hash", "not-a-hash", None),
+    ("email", "a@example.com", None),
+])
+def test_other_indicator_types(ioc_type: str, value: str, sent: str | None):
+    assert outbound_value(ioc_type, value) == sent
+
+
+def test_a_token_in_a_url_is_not_sent_as_a_hash():
+    bundle = IocBundle(
+        hashes=[TOKEN, "b" * 64],
+        urls=[f"http://example.com/a?token={TOKEN.upper()}"],
+    )
+    values = reputation.reputation_candidate_values(bundle)
+    assert TOKEN not in values
+    assert "b" * 64 in values
+
+
+@pytest.mark.parametrize("url", [
+    f"http://{TOKEN}@example.com/", f"http://example.com/#{TOKEN}",
+])
+def test_a_token_in_userinfo_or_fragment_is_not_sent_as_a_hash(url: str):
+    assert TOKEN not in reputation.reputation_candidate_values(
+        IocBundle(hashes=[TOKEN], urls=[url])
+    )
+
+
+def test_private_values_do_not_use_up_the_budget():
+    bundle = IocBundle(ipv4=[f"10.0.0.{i}" for i in range(1, 9)] + ["8.8.8.8"])
+    assert reputation.reputation_candidate_values(bundle) == ["8.8.8.8"]
+
+
+def test_urls_differing_only_in_what_is_stripped_are_asked_once():
+    bundle = IocBundle(urls=["http://example.com/a?x=1", "http://example.com/a?x=2"])
+    assert reputation.reputation_candidate_values(bundle) == ["http://example.com/a?x=1"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_private_reaches_any_service(monkeypatch):
+    seen: list[str] = []
+
+    def _handler(method, url, kw):
+        seen.append(json.dumps([url, kw.get("params"), kw.get("json"), kw.get("data")]))
+        if "urlhaus" in url:
+            return _Resp(body={"query_status": "ok", "threat": "malware_download"})
+        return _Resp(body={"pulse_info": {"count": 1, "pulses": []}})
+
+    _install(monkeypatch, _handler)
+    original = "http://bob:hunter2@example.com/a?session=s3cret#frag"
+    bundle = IocBundle(
+        ipv4=["10.9.8.7"],
+        ipv6=["fe80::1"],
+        domains=["db.internal"],
+        urls=[original, "http://2130706433/x", "http://intranet/y"],
+    )
+    found = await reputation.enrich_reputation(bundle)
+
+    everything = " ".join(seen)
+    for secret in (
+        "bob", "hunter2", "session", "s3cret", "frag", "10.9.8.7", "fe80",
+        "db.internal", "2130706433", "intranet",
+    ):
+        assert secret not in everything
+    assert "http://example.com/a" in everything
+
+    # The report still ties each finding to the indicator as extracted, and no
+    # link in it carries the stripped parts.
+    assert {r.value for r in found} == {original}
+    assert reputation.reputation_candidate_values(bundle) == [original]
+    links = " ".join(link for r in found for link in r.references)
+    assert "s3cret" not in links and "hunter2" not in links

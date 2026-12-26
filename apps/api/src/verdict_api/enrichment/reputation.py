@@ -24,6 +24,8 @@ Sources (all free, all key-gated; a source with no key skips silently):
 
 Security posture (mirrors :mod:`osv`)
 -------------------------------------
+* **What leaves** — only what :mod:`outbound` allows: no private or internal
+  hosts, and no userinfo, query or fragment of a URL.
 * **Per-source host allowlist** re-checked immediately before every call, so a
   future refactor that lets a base URL drift can't egress to an attacker host.
 * **Bounded fan-out** — at most :data:`_MAX_IOCS` indicators per scan across all
@@ -42,10 +44,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import urllib.parse
+from typing import NamedTuple
 
 import httpx
 
 from verdict_api.config import settings
+from verdict_api.enrichment.outbound import outbound_value, url_secrets
 from verdict_api.schemas.analysis import IocBundle, IocReputation
 
 logger = logging.getLogger("verdict_api.enrichment.reputation")
@@ -403,20 +407,37 @@ _SOURCES_BY_TYPE = {
 }
 
 
-def _select_candidates(bundle: IocBundle) -> list[tuple[str, str]]:
-    """Pick up to ``_MAX_IOCS`` (ioc_type, value) pairs in priority order.
+class _Candidate(NamedTuple):
+    ioc_type: str
+    value: str  # as extracted, which is what the report shows
+    sent: str  # what the services are given
+
+
+def _select_candidates(bundle: IocBundle) -> list[_Candidate]:
+    """Pick up to ``_MAX_IOCS`` indicators that may be sent, in priority order.
 
     Priority: hashes (highest signal) → IPs → domains → urls. Each type capped
     at ``_MAX_PER_TYPE`` so one noisy category can't consume the whole budget.
-    Emails are not reputation-enriched.
+    Emails are not reputation-enriched. Indicators that must not be sent use up
+    none of the budget, and two that would be sent the same way are asked once.
     """
-    out: list[tuple[str, str]] = []
+    out: list[_Candidate] = []
+    secrets = url_secrets(bundle.urls)
+    seen: set[tuple[str, str]] = set()
 
     def _take(ioc_type: str, values: list[str]) -> None:
-        for v in values[:_MAX_PER_TYPE]:
-            if len(out) >= _MAX_IOCS:
+        taken = 0
+        for value in values:
+            if taken >= _MAX_PER_TYPE or len(out) >= _MAX_IOCS:
                 return
-            out.append((ioc_type, v))
+            if ioc_type == "hash" and value.lower() in secrets:
+                continue
+            sent = outbound_value(ioc_type, value)
+            if sent is None or (ioc_type, sent) in seen:
+                continue
+            seen.add((ioc_type, sent))
+            out.append(_Candidate(ioc_type, value, sent))
+            taken += 1
 
     _take("hash", bundle.hashes)
     _take("ipv4", bundle.ipv4)
@@ -450,7 +471,7 @@ def reputation_candidate_values(bundle: IocBundle | None) -> list[str]:
         return []
     if not _any_key_configured():
         return []
-    return [value for _ioc_type, value in _select_candidates(bundle)]
+    return [c.value for c in _select_candidates(bundle)]
 
 
 async def enrich_reputation(bundle: IocBundle | None) -> list[IocReputation]:
@@ -476,18 +497,26 @@ async def enrich_reputation(bundle: IocBundle | None) -> list[IocReputation]:
 
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT_SECS) as client:
-            tasks = [
-                src(client, ioc_type, value)
-                for ioc_type, value in candidates
-                for src in _SOURCES_BY_TYPE.get(ioc_type, ())
+            lookups = [
+                (c, src)
+                for c in candidates
+                for src in _SOURCES_BY_TYPE.get(c.ioc_type, ())
             ]
             # Each lookup never raises (all wrapped), so plain gather is safe.
-            results = await asyncio.gather(*tasks)
+            results = await asyncio.gather(
+                *(src(client, c.ioc_type, c.sent) for c, src in lookups)
+            )
     except Exception as e:  # noqa: BLE001 — client construction must not 500 a scan
         logger.warning("reputation: client error: %s", e.__class__.__name__)
         return []
 
-    findings = [r for r in results if r is not None]
+    # Report each finding against the indicator as extracted. Its links were
+    # built from what was sent.
+    findings = [
+        r.model_copy(update={"value": c.value})
+        for (c, _src), r in zip(lookups, results, strict=True)
+        if r is not None
+    ]
     if findings:
         mal = sum(1 for r in findings if r.malicious)
         logger.info(
