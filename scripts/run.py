@@ -401,22 +401,32 @@ def _interrupt(number, frame) -> None:
     raise KeyboardInterrupt
 
 
-def main(argv: list[str]) -> int:
-    args = parse_args(argv)
-    if os.name == "nt":
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _prepare_signals() -> None:
+    if _is_windows():
         import ctypes
 
         # A parent may have switched Ctrl+C off for its children; switch it back on.
         ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(None, False)
     _set_signals(_interrupt)
 
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    _prepare_signals()
+
     supervisor = None
+    interrupted = False
     try:
         tools = find_tools()
         check_ports(args.api_port, args.web_port)
         supervisor = Supervisor()
         _serve(supervisor, tools, child_envs(os.environ, args.api_port, args.web_port), args)
     except KeyboardInterrupt:
+        interrupted = True
         say("Stopping ...")
         return 0
     except (LaunchError, OSError) as error:
@@ -424,7 +434,9 @@ def main(argv: list[str]) -> int:
         return 1
     finally:
         if supervisor is not None:
-            supervisor.stop()
+            # Windows: after Ctrl+C the children are stopping by themselves. After an
+            # error nothing told them to. Elsewhere stop() signals them itself.
+            supervisor.stop(grace=8 if interrupted or not _is_windows() else 0)
             say("Stopped.")
     return 0
 

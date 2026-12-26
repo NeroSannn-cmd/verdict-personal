@@ -309,3 +309,38 @@ def test_env_example_lists_every_setting_and_holds_no_value():
     for name in names:
         if name.endswith("_API_KEY"):
             assert re.search(rf"^# {name}=$", text, re.MULTILINE), name
+
+
+# --- how long shutdown waits ------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "ending, os_name, waits",
+    [
+        (KeyboardInterrupt(), "nt", True),
+        # No signal reached the children, so there is nothing to wait for.
+        (launcher.LaunchError("the API stopped"), "nt", False),
+        # POSIX stop() signals them itself, so they get time either way.
+        (launcher.LaunchError("the API stopped"), "posix", True),
+    ],
+)
+def test_shutdown_waits_only_if_the_children_were_asked_to_stop(
+    monkeypatch, ending, os_name, waits
+):
+    graces = []
+
+    class _Supervisor:
+        def stop(self, grace):
+            graces.append(grace)
+
+    def serve(*args):
+        raise ending
+
+    monkeypatch.setattr(launcher, "find_tools", lambda: {})
+    monkeypatch.setattr(launcher, "check_ports", lambda *a: None)
+    monkeypatch.setattr(launcher, "Supervisor", _Supervisor)
+    monkeypatch.setattr(launcher, "_serve", serve)
+    monkeypatch.setattr(launcher, "_prepare_signals", lambda: None)
+    monkeypatch.setattr(launcher, "_is_windows", lambda: os_name == "nt")
+    launcher.main([])
+    assert (graces[0] > 0) is waits
