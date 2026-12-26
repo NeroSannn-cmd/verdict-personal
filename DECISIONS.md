@@ -48,6 +48,7 @@
 | 2026-12-26 | Tell Office files from other ZIPs by walking the directory records ourselves, up to 100,000 of them, and keep the old name-in-the-first-8-KB match as a second way in | `zipfile.ZipFile`, or raise the 8 KB window | `zipfile` builds an object for every record before anything can stop it, and any window can be padded past. The second way in means no file loses the analysis it had |
 | 2026-12-26 | A signature sets `clean` only when no static evidence speaks against the file, packing included (replaces `clean` at 0.6 for a packed signed file) | Keep the packed-installer exception, or clear weak evidence one kind at a time | A signature says who signed the bytes, not what they do. Cost: more signed installers read `suspicious` |
 | 2026-12-26 | Send a reputation service only what reads one way as a public host: drop other spellings of an address, non-global ranges, internal suffixes and unreadable URLs | Normalise every spelling and then check it, or resolve names first | Parsers disagree on odd forms, and resolving is another request that leaks the name. Cost: a public address written oddly is not checked, which the report shows as not checked |
+| 2026-12-26 | Give the file's three digests the first three of the six hash lookups | Reserve a place for sha256 only, or raise the limit | Feeds key on any of the three, and more lookups send and spend more. Cost: at most three other hashes are checked |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every

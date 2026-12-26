@@ -9,9 +9,11 @@ from __future__ import annotations
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
 from verdict_api.enrichment import reputation
 from verdict_api.enrichment.outbound import outbound_value
+from verdict_api.main import app
 from verdict_api.schemas.analysis import IocBundle
 
 from .test_reputation import _install, _Resp
@@ -166,3 +168,67 @@ async def test_nothing_private_reaches_any_service(monkeypatch):
     assert reputation.reputation_candidate_values(bundle) == [original]
     links = " ".join(link for r in found for link in r.references)
     assert "s3cret" not in links and "hunter2" not in links
+
+
+# -- the file's own digests, and a selection that does not change ------------- #
+
+OWN = ("f" * 64, "e" * 40, "d" * 32)  # sha256, sha1, md5: they sort last
+
+
+def _hex(i: int) -> str:
+    return f"{i:064x}"
+
+
+@pytest.mark.parametrize("extracted", [0, 2, 3, 4, 64])
+def test_own_digests_are_always_looked_up(extracted: int):
+    bundle = IocBundle(hashes=[_hex(i) for i in range(extracted)])
+    values = reputation.reputation_candidate_values(bundle, own_hashes=OWN)
+    assert values[:3] == list(OWN)
+    assert values[3:] == [_hex(i) for i in range(min(extracted, 3))]
+
+
+def test_own_digests_are_not_held_back_as_tokens():
+    bundle = IocBundle(hashes=[OWN[0]], urls=[f"http://example.com/?v={OWN[0]}"])
+    values = reputation.reputation_candidate_values(bundle, own_hashes=OWN)
+    assert values[:3] == list(OWN)
+
+
+def test_an_own_digest_also_extracted_is_asked_once():
+    bundle = IocBundle(hashes=[OWN[2], _hex(1)])
+    values = reputation.reputation_candidate_values(bundle, own_hashes=OWN)
+    assert values == [*OWN, _hex(1)]
+
+
+@pytest.mark.parametrize("field,values", [
+    ("hashes", [_hex(i) for i in range(20)]),
+    ("ipv4", [f"8.8.4.{i}" for i in range(20)]),
+    ("ipv6", [f"2606:4700:4700::{i:x}" for i in range(20)]),
+    ("domains", [f"d{i}.example.com" for i in range(20)]),
+    ("urls", [f"http://example.com/{i}" for i in range(20)]),
+    ("urls", [f"http://example.com/a?n={i}" for i in range(20)]),
+])
+def test_selection_does_not_depend_on_the_order_given(field, values):
+    forward = reputation.reputation_candidate_values(IocBundle(**{field: values}))
+    backward = reputation.reputation_candidate_values(IocBundle(**{field: values[::-1]}))
+    assert forward == backward
+    assert forward and forward[0] == min(values)
+
+
+def test_route_always_looks_up_the_upload_itself(monkeypatch):
+    seen: list[str] = []
+
+    def _handler(method, url, kw):
+        seen.append(url)
+        return _Resp(body={"pulse_info": {"count": 1, "pulses": []}})
+
+    _install(monkeypatch, _handler)
+    with TestClient(app) as client:
+        # Each file is full of hashes; chance alone would rarely pick its own.
+        for n in range(5):
+            data = "\n".join(_hex(i + n * 100) for i in range(60)).encode()
+            body = client.post("/v1/analyze", files={"file": ("a.txt", data)}).json()
+            own = [body["sha256"], body["file_sha1"], body["file_md5"]]
+            assert body["reputation_checked"][:3] == own
+            assert body["reputation_checked"][3:] == [_hex(i + n * 100) for i in range(3)]
+            for digest in own:
+                assert any(digest in url for url in seen)

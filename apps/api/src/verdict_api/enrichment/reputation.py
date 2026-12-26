@@ -413,11 +413,16 @@ class _Candidate(NamedTuple):
     sent: str  # what the services are given
 
 
-def _select_candidates(bundle: IocBundle) -> list[_Candidate]:
+def _select_candidates(
+    bundle: IocBundle, own_hashes: tuple[str, ...] = ()
+) -> list[_Candidate]:
     """Pick up to ``_MAX_IOCS`` indicators that may be sent, in priority order.
 
-    Priority: hashes (highest signal) → IPs → domains → urls. Each type capped
-    at ``_MAX_PER_TYPE`` so one noisy category can't consume the whole budget.
+    Priority: the file's own digests (``own_hashes``, always taken, in the order
+    given) → other hashes → IPs → domains → urls. Each type capped at
+    ``_MAX_PER_TYPE`` so one noisy category can't consume the whole budget.
+    Within a type the values are taken in sorted order, so the same file always
+    gives the same selection.
     Emails are not reputation-enriched. Indicators that must not be sent use up
     none of the budget, and two that would be sent the same way are asked once.
     """
@@ -425,9 +430,15 @@ def _select_candidates(bundle: IocBundle) -> list[_Candidate]:
     secrets = url_secrets(bundle.urls)
     seen: set[tuple[str, str]] = set()
 
+    for digest in own_hashes:
+        sent = outbound_value("hash", digest)
+        if sent is not None and ("hash", sent) not in seen:
+            seen.add(("hash", sent))
+            out.append(_Candidate("hash", digest, sent))
+
     def _take(ioc_type: str, values: list[str]) -> None:
-        taken = 0
-        for value in values:
+        taken = sum(1 for c in out if c.ioc_type == ioc_type)
+        for value in sorted(values):
             if taken >= _MAX_PER_TYPE or len(out) >= _MAX_IOCS:
                 return
             if ioc_type == "hash" and value.lower() in secrets:
@@ -453,7 +464,9 @@ def _any_key_configured() -> bool:
     )
 
 
-def reputation_candidate_values(bundle: IocBundle | None) -> list[str]:
+def reputation_candidate_values(
+    bundle: IocBundle | None, own_hashes: tuple[str, ...] = ()
+) -> list[str]:
     """The IOC values :func:`enrich_reputation` would actually query right now.
 
     Mirrors the exact gating + budget logic of the real run (feature flag, key
@@ -471,10 +484,12 @@ def reputation_candidate_values(bundle: IocBundle | None) -> list[str]:
         return []
     if not _any_key_configured():
         return []
-    return [c.value for c in _select_candidates(bundle)]
+    return [c.value for c in _select_candidates(bundle, own_hashes)]
 
 
-async def enrich_reputation(bundle: IocBundle | None) -> list[IocReputation]:
+async def enrich_reputation(
+    bundle: IocBundle | None, own_hashes: tuple[str, ...] = ()
+) -> list[IocReputation]:
     """Look up extracted IOCs against the reputation feeds. Never raises.
 
     Returns ``[]`` when the feature flag is off, no key is configured, the
@@ -491,7 +506,7 @@ async def enrich_reputation(bundle: IocBundle | None) -> list[IocReputation]:
     if not _any_key_configured():
         return []
 
-    candidates = _select_candidates(bundle)
+    candidates = _select_candidates(bundle, own_hashes)
     if not candidates:
         return []
 

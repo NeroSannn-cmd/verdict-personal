@@ -260,14 +260,11 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
         )
         errors[:0] = detect_notes
 
-        # 4. The file's OWN digests. They join the hashes sent to reputation
-        # lookups only; the displayed ``iocs`` keep listing extracted indicators.
+        # 4. The file's OWN digests. Reputation lookups are given them apart from
+        # ``iocs``, which keeps listing extracted indicators only.
         # No threat-intel feed is consulted (``threat_feed_checked`` is False).
         file_md5 = hashlib.md5(data).hexdigest()  # noqa: S324 - identity digest only
         file_sha1 = hashlib.sha1(data).hexdigest()  # noqa: S324 - identity digest only
-        intel_iocs = iocs.model_copy(
-            update={"hashes": list({*(h.lower() for h in iocs.hashes), sha, file_md5, file_sha1})}
-        )
 
         # 4b. Per-IOC descriptors ("what it is / what it's used for"). Deterministic,
         # near-zero cost — built from OS-artifact + CTI + self-evaluated-context +
@@ -321,7 +318,6 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             "iocs": iocs,
             "yara_hits": yara_hits,
             "errors": errors,
-            "intel_iocs": intel_iocs,
             "file_md5": file_md5,
             "file_sha1": file_sha1,
             "ioc_descriptors": ioc_descriptors,
@@ -364,11 +360,12 @@ async def analyze(
     # degrades to an empty list, never 500s a scan. Advisory only — the
     # verdict is never driven solely by a reputation hit; it feeds the LLM
     # triage context.
+    own_hashes = (sha, static["file_sha1"], static["file_md5"])
     try:
-        ioc_reputation = await enrich_reputation(static["intel_iocs"])
+        ioc_reputation = await enrich_reputation(static["iocs"], own_hashes)
         # The exact IOC values that were queried (gated + budget-capped). Lets
         # the report distinguish "queried, no records" from "not checked".
-        reputation_checked = reputation_candidate_values(static["intel_iocs"])
+        reputation_checked = reputation_candidate_values(static["iocs"], own_hashes)
     except Exception as e:  # noqa: BLE001 — presentational, must never 500 a scan
         logger.warning("analyze: enrich_reputation raised: %s", e.__class__.__name__)
         ioc_reputation = []
