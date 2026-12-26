@@ -39,9 +39,8 @@ def _no_paid_or_external_calls(monkeypatch):
     monkeypatch.setattr(settings, "analyze_reputation_enabled", False)
 
 
-@pytest.fixture(autouse=True, scope="module")
-def _reset_model_client():
-    """Drop the lazily built model client between test modules."""
-    analyze_chain._anthropic_client = None
-    yield
-    analyze_chain._anthropic_client = None
+@pytest.fixture(autouse=True)
+def _reset_model_client(monkeypatch):
+    """Drop the lazily built model client around each test. ``setattr`` fails if
+    the module does not declare it, so a test cannot create it by accident."""
+    monkeypatch.setattr(analyze_chain, "_anthropic_client", None)

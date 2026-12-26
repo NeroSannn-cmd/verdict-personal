@@ -81,7 +81,8 @@ _SONNET_MAX_TOKENS = 1400
 _HAIKU_TIMEOUT_SECS = 8.0
 _SONNET_TIMEOUT_SECS = 40.0
 
-# Module-level Anthropic client. Lazy-initialised on first call. _anthropic_client: Any = None
+# Module-level Anthropic client. Lazy-initialised on first call.
+_anthropic_client: Any = None
 
 # --------------------------------------------------------------------------- #
 # System prompts

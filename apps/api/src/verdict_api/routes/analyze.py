@@ -438,6 +438,10 @@ async def analyze(
             e.__class__.__name__,
         )
         verdict = None
+        # Without this the report would look like one made without a key.
+        result = result.model_copy(
+            update={"errors": [*result.errors, f"verdict: {e.__class__.__name__}"]}
+        )
     # 5c. OSV CVE grounding. The verdict narrative may cite CVE ids; we ground
     # each against OSV (api.osv.dev) so a real-but-recent CVE the model doubted
     # is confirmed, and a hallucinated one is flagged "unverified" (NOT "fake").
