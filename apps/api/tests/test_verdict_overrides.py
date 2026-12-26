@@ -335,6 +335,8 @@ def test_a_complete_analysis_says_so_to_the_model():
 
 def test_the_reputably_signed_prompt_line_agrees_with_rule_10a():
     prompt = chain_mod._build_triage_prompt(_result(pe=_tier1_pe()))
-    line = next(x for x in prompt.splitlines() if "VERIFIED_REPUTABLY_SIGNED" in x)
+    # The signer is wrapped on lines of its own, so read up to the next field.
+    start = prompt.index("signature_trust=VERIFIED_REPUTABLY_SIGNED")
+    line = prompt[start : prompt.index("community_reputation_consensus=", start)]
     assert "cap at suspicious" not in line
     assert "'clean' only with no contrary static evidence" in line
