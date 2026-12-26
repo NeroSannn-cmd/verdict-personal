@@ -129,3 +129,41 @@ def test_a_partly_read_file_is_reported(data: bytes, expected: str):
 def test_a_fully_read_file_reports_nothing(data: bytes):
     _, errors = pe_mod.analyze(data)
     assert errors == []
+
+
+# -- delay-load imports ------------------------------------------------------- #
+
+
+def test_delay_loaded_imports_are_scanned():
+    data = build_import_pe(ONE, [("late.dll", TRIO)])
+    info, errors = pe_mod.analyze(data)
+    assert info.suspicious_imports == [f"late.dll!{name}" for name in TRIO]
+    assert info.imports == ["kernel32.dll", "late.dll"]
+    assert errors == []
+
+
+def test_a_delay_table_alone_is_read():
+    info, errors = pe_mod.analyze(build_import_pe(delayed=[("ntoskrnl.exe", ["MmMapIoSpace"])]))
+    assert info.suspicious_imports == ["ntoskrnl.exe!MmMapIoSpace"]
+    assert errors == []
+
+
+def test_a_name_imported_both_ways_is_listed_once():
+    data = build_import_pe([("kernel32.dll", TRIO)], [("kernel32.dll", TRIO)])
+    info, _ = pe_mod.analyze(data)
+    assert _names(info) == TRIO
+    assert info.imports == ["kernel32.dll"]
+
+
+def test_ordinary_delay_imports_are_not_flagged():
+    info, errors = pe_mod.analyze(build_import_pe(ONE, [("user32.dll", filler(100))]))
+    assert (info.suspicious_imports, errors) == ([], [])
+
+
+@pytest.mark.parametrize("data", [
+    build_import_pe(ONE, delay_rva=0x00F00000),
+    build_import_pe(ONE, [("late.dll", ["bad name!"])]),
+], ids=["bad-rva", "dropped-dll"])
+def test_a_partly_read_delay_table_is_reported(data: bytes):
+    _, errors = pe_mod.analyze(data)
+    assert _IMPORTS_GAP in errors

@@ -70,6 +70,7 @@ _MAX_DLLS = 64
 _MAX_EXPORTS = 256
 _ENTROPY_PIECE = 1024 * 1024
 _IMPORT_DESCRIPTOR = 20
+_DELAY_DESCRIPTOR = 32
 
 # Common malware-abused Win32 APIs. Curated, not exhaustive — additions welcome
 # but each one bloats every PE's response so be selective. Lowercase for
@@ -278,45 +279,33 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
             errors.append(f"pe.sections: {e.__class__.__name__}")
 
         # ---- Imports + suspicious-import flagging ----
-        try:
-            # fast_load=True skipped this — pull it now.
-            seen_warnings = len(pe.get_warnings())
-            pe.parse_data_directories(
-                directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
-            )
-            # Every import is checked: a cap here would let a long list hide
-            # what follows it. Each flagged name is listed once, so the output
-            # is bounded by the size of the list it is checked against.
-            flagged: set[str] = set()
-            for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", None) or []:
-                dll_name = _decode_name(entry.dll)
-                if dll_name and len(info.imports) < _MAX_DLLS:
-                    info.imports.append(dll_name)
-                for imp in entry.imports or []:
-                    name = _decode_name(imp.name) if imp.name else None
-                    if not name:
-                        continue
-                    lowered = name.lower()
-                    if lowered in _ALL_SUSPICIOUS_IMPORTS and lowered not in flagged:
-                        flagged.add(lowered)
-                        # Format as "kernel32.dll!VirtualAlloc" so the LLM
-                        # prompt has the DLL context — same API name in two
-                        # DLLs has very different threat implications. Kernel
-                        # routines surface as "ntoskrnl.exe!ZwOpenProcess".
-                        info.suspicious_imports.append(f"{dll_name}!{name}")
-            # pefile stops early or drops a DLL without raising.
-            if any(
-                "import" in w.lower() and not w.startswith("Imported symbols contain")
-                for w in pe.get_warnings()[seen_warnings:]
-            ) or not _all_descriptors_read(
-                pe,
-                "IMAGE_DIRECTORY_ENTRY_IMPORT",
-                _IMPORT_DESCRIPTOR,
-                len(getattr(pe, "DIRECTORY_ENTRY_IMPORT", None) or []),
-            ):
-                errors.append("pe.imports: the import tables were not read in full")
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"pe.imports: {e.__class__.__name__}")
+        # Delay-loaded imports are called like any other, so both tables count.
+        flagged: set[str] = set()
+        complete = True
+        for directory, attribute, size in (
+            ("IMAGE_DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_IMPORT", _IMPORT_DESCRIPTOR),
+            (
+                "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT",
+                "DIRECTORY_ENTRY_DELAY_IMPORT",
+                _DELAY_DESCRIPTOR,
+            ),
+        ):
+            try:
+                # fast_load=True skipped this — pull it now.
+                seen_warnings = len(pe.get_warnings())
+                pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY[directory]])
+                entries = getattr(pe, attribute, None) or []
+                _scan_imports(entries, info, flagged)
+                # pefile stops early or drops a DLL without raising.
+                if any(
+                    "import" in w.lower() and not w.startswith("Imported symbols contain")
+                    for w in pe.get_warnings()[seen_warnings:]
+                ) or not _all_descriptors_read(pe, directory, size, len(entries)):
+                    complete = False
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"pe.imports: {e.__class__.__name__}")
+        if not complete:
+            errors.append("pe.imports: the import tables were not read in full")
 
         # ---- Exports (DLLs only) ----
         if info.is_dll:
@@ -402,6 +391,31 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _scan_imports(entries: list[Any], info: PeInfo, flagged: set[str]) -> None:
+    """Add the DLL names, and each suspicious function name not yet ``flagged``.
+
+    Every import is checked: a cap here would let a long list hide what follows
+    it. Each flagged name is listed once, so the output is bounded by the size of
+    the list it is checked against.
+    """
+    for entry in entries:
+        dll_name = _decode_name(entry.dll)
+        if dll_name and dll_name not in info.imports and len(info.imports) < _MAX_DLLS:
+            info.imports.append(dll_name)
+        for imp in entry.imports or []:
+            name = _decode_name(imp.name) if imp.name else None
+            if not name:
+                continue
+            lowered = name.lower()
+            if lowered in _ALL_SUSPICIOUS_IMPORTS and lowered not in flagged:
+                flagged.add(lowered)
+                # Format as "kernel32.dll!VirtualAlloc" so the LLM prompt has
+                # the DLL context — same API name in two DLLs has very
+                # different threat implications. Kernel routines surface as
+                # "ntoskrnl.exe!ZwOpenProcess".
+                info.suspicious_imports.append(f"{dll_name}!{name}")
 
 
 def _all_descriptors_read(pe: Any, directory: str, size: int, read: int) -> bool:
