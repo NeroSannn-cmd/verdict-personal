@@ -22,3 +22,9 @@ for (const type of ["application/x-zip-compressed", "image/png", "application/x-
     assert.ok(validateUpload(file(10, "a", type)).ok);
   });
 }
+
+test("the message for one byte too many does not contradict itself", () => {
+  const result = validateUpload(file(MAX_UPLOAD_BYTES + 1));
+  assert.ok(!result.ok);
+  assert.equal(result.reason, "File is 26,214,401 bytes. Max is 26,214,400 bytes (25 MiB).");
+});

@@ -11,6 +11,7 @@
 // queries are templates whose field names must be mapped.
 
 import * as React from "react";
+import { visibleText } from "../../../lib/visible";
 import {
   FORMAT_EXPLAIN,
   explainTechnique,
@@ -741,7 +742,7 @@ function RuleCard({
 // presentation over data already in `rule`; no network, no backend.
 function RuleExplainer({ rule }: { rule: DetectionRule }): React.JSX.Element {
   const fmt = FORMAT_EXPLAIN[rule.format];
-  const triggers = summarizeTriggers(rule.format, rule.content);
+  const triggers = summarizeTriggers(rule.format, visibleText(rule.content));
   return (
     <div
       style={{

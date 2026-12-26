@@ -63,14 +63,51 @@ export interface LolbasHit {
   evidence: "import" | "string" | "filename";
 }
 
+export interface YaraHit {
+  rule: string;
+  meta?: Record<string, string>;
+}
+
+export interface PeInfo {
+  signed?: boolean;
+  signer?: string | null;
+  signature_verified?: boolean;
+  signature_status?: string | null;
+  suspicious_imports?: string[];
+  sections?: Array<{ name?: string | number; entropy?: string | number | null }>;
+}
+
+export interface OleInfo {
+  has_macros?: boolean;
+  macro_count?: number;
+  autoexec_triggers?: string[];
+  suspicious_patterns?: string[];
+  external_relationships?: string[];
+}
+
+export interface PdfInfo {
+  page_count?: number | null;
+  has_javascript?: boolean;
+  has_embedded_files?: boolean;
+  has_launch_actions?: boolean;
+  has_open_action?: boolean;
+  embedded_filenames?: string[];
+}
+
 export interface AnalysisResult {
   sha256: string;
   /** Names the stored report; null if it could not be saved. */
   analysis_id: string | null;
   filename?: string | null;
-  /** Null without an API key: the analysis is then static only. */
+  /** Null without an API key, or if the model step failed (see ``errors``). */
   verdict: LlmVerdict | null;
   iocs: IocBundle;
+  yara_hits?: YaraHit[];
+  pe?: PeInfo | null;
+  ole?: OleInfo | null;
+  pdf?: PdfInfo | null;
+  /** Catalogue strings found anywhere in the file. */
+  behavior_markers?: string[];
   ioc_descriptors?: Record<string, string>;
   ioc_reputation?: IocReputation[];
   reputation_checked?: string[];

@@ -341,7 +341,7 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
                 Reputation
               </th>
             )}
-            <th style={{ width: 0 }} aria-label="copy" />
+            <th style={{ width: 0, borderBottom: "1px solid var(--border)" }} aria-label="copy" />
           </tr>
         </thead>
         <tbody>

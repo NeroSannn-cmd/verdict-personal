@@ -82,3 +82,11 @@ test("link text that only ends like the address does not hide it", () => {
 test("a www autolink is shown once", () => {
   assert.equal(render("see www.example.com now").split("example.com").length, 2);
 });
+
+test("bidirectional controls in model text are written out, however they are spelled", () => {
+  const html = render(
+    "a \u202egnp.exe &#x202E;b &rlm;c `\u2066d` ![e\u202e](x.png) [f](http://example.com/\u202e)\n\n```\n\u202eg\n```",
+  );
+  assert.doesNotMatch(html, /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+  assert.match(html, /\[U\+202E\]gnp\.exe \[U\+202E\]b \[U\+200F\]c/);
+});

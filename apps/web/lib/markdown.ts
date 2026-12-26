@@ -15,6 +15,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 
+import { visibleText } from "./visible.ts";
+
 export interface MarkdownProps {
   content: string;
   className?: string;
@@ -37,6 +39,23 @@ function InertImage({ alt }: { alt?: string }): ReactElement {
   return createElement("span", null, alt ? `[image: ${alt}]` : "[image]");
 }
 
+interface HastNode {
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+// On the parsed tree, not the source, so that "&#x202E;" is caught too.
+function showBidi() {
+  return function walk(node: HastNode): void {
+    if (typeof node.value === "string") node.value = visibleText(node.value);
+    for (const [key, value] of Object.entries(node.properties ?? {})) {
+      if (typeof value === "string") node.properties![key] = visibleText(value);
+    }
+    node.children?.forEach(walk);
+  };
+}
+
 const components = { a: InertLink, img: InertImage };
 
 export function Markdown({ content, className }: MarkdownProps): ReactElement {
@@ -46,7 +65,7 @@ export function Markdown({ content, className }: MarkdownProps): ReactElement {
     { className: rootClass },
     createElement(
       ReactMarkdown,
-      { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeSanitize], components },
+      { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeSanitize, showBidi], components },
       content,
     ),
     createElement("style", null, markdownStyles),

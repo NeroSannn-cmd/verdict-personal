@@ -18,6 +18,8 @@ import {
   type CveFinding,
   type RelatedIndicator,
 } from "../../../lib/report";
+import { staticFindings, type FindingGroup } from "../../../lib/findings";
+import { visibleDeep } from "../../../lib/visible";
 import { IocsTable, iocTypeLabel } from "./iocs-table";
 import { DetectionPack } from "./detection-pack";
 
@@ -101,9 +103,9 @@ function verdictExplainer(
     return {
       title: "No verdict",
       body:
-        "No model judged this file: without an Anthropic API key the analysis " +
-        "is static only. This is not a clean result. Review the indicators and " +
-        "warnings below.",
+        "No model judged this file: there is no Anthropic API key, or the model " +
+        "step failed (see the analysis warnings). This is not a clean result. " +
+        "Review the static findings, indicators and warnings below.",
     };
   }
   if (label === "clean") {
@@ -121,7 +123,8 @@ function verdictExplainer(
       title: "What an unknown verdict means",
       body:
         "The model step could not place this file as clean or malicious, or " +
-        "did not finish. It is not a clean result. Review the indicators below.",
+        "did not finish. It is not a clean result. Review the findings and " +
+        "indicators below.",
     };
   }
   return null;
@@ -375,13 +378,52 @@ function RelatedIndicatorsTable({
   );
 }
 
-export function ReportBody({ result }: { result: AnalysisResult }): React.JSX.Element {
+function StaticFindingsCard({ groups }: { groups: FindingGroup[] }): React.JSX.Element {
+  return (
+    <section className="card" style={{ display: "flex", flexDirection: "column", gap: "0.8rem" }}>
+      <h2 className="section-label">Static findings</h2>
+      {groups.length === 0 && (
+        <p style={{ color: "var(--fg-dim)", fontSize: "0.9rem", margin: 0 }}>
+          No rule, document or program finding. That does not make the file safe.
+        </p>
+      )}
+      {groups.map((g) => (
+        <div key={g.title} style={{ borderTop: "1px solid var(--border)", paddingTop: "0.6rem" }}>
+          <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.3rem" }}>{g.title}</h3>
+          {g.rows.map((r) => (
+            <p key={r.label} style={{ fontSize: "0.85rem", margin: "0.2rem 0" }}>
+              <span style={{ color: "var(--fg-dim)" }}>{r.label}: </span>
+              <span
+                style={{
+                  fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
+                  wordBreak: "break-all",
+                }}
+              >
+                {r.values.join(", ")}
+              </span>
+            </p>
+          ))}
+          {g.note && (
+            <p style={{ color: "var(--fg-faint)", fontSize: "0.78rem", margin: "0.2rem 0 0" }}>
+              {g.note}
+            </p>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export function ReportBody({ result: stored }: { result: AnalysisResult }): React.JSX.Element {
   const [expanded, setExpanded] = React.useState(false);
+  // What is shown. The JSON download keeps the stored text.
+  const result = visibleDeep(stored);
 
   const label = result.verdict?.label ?? null;
   const summary = result.verdict?.report_markdown || result.verdict?.summary || "";
   const { head, rest } = splitReport(summary);
-  const iocs = iocRows(result);
+  // Looked up by the stored values, then made visible.
+  const iocs = visibleDeep(iocRows(stored));
   const confidence = result.verdict?.confidence ?? null;
   const filename = result.filename ?? null;
   const explainer = verdictExplainer(label);
@@ -433,49 +475,51 @@ export function ReportBody({ result }: { result: AnalysisResult }): React.JSX.El
               {filename}
             </span>
           )}
-          <button
-            type="button"
+          <span
             className="no-print"
-            onClick={() => {
-              // Reveal the full report before printing so collapsed sections
-              // land in the PDF, then invoke the browser's print-to-PDF.
-              setExpanded(true);
-              // Defer so React paints the expanded DOM before the print dialog.
-              setTimeout(() => window.print(), 0);
-            }}
-            title="Open your browser's print dialog and choose 'Save as PDF'"
-            style={{
-              marginLeft: "auto",
-              background: "var(--bg-soft)",
-              border: "1px solid var(--border-strong)",
-              color: "var(--fg)",
-              padding: "0.4rem 0.85rem",
-              borderRadius: 8,
-              fontSize: "0.82rem",
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
+            style={{ marginLeft: "auto", display: "flex", gap: "0.85rem" }}
           >
-            <span aria-hidden="true">⬇ </span>Download report (PDF)
-          </button>
-          <button
-            type="button"
-            className="no-print"
-            onClick={() => downloadJson(result, result.sha256)}
-            title="Download the full analysis result as a JSON file"
-            style={{
-              background: "var(--bg-soft)",
-              border: "1px solid var(--border-strong)",
-              color: "var(--fg)",
-              padding: "0.4rem 0.85rem",
-              borderRadius: 8,
-              fontSize: "0.82rem",
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
-          >
-            <span aria-hidden="true">⬇ </span>Download JSON
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                // Reveal the full report before printing so collapsed sections
+                // land in the PDF, then invoke the browser's print-to-PDF.
+                setExpanded(true);
+                // Defer so React paints the expanded DOM before the print dialog.
+                setTimeout(() => window.print(), 0);
+              }}
+              title="Open your browser's print dialog and choose 'Save as PDF'"
+              style={{
+                background: "var(--bg-soft)",
+                border: "1px solid var(--border-strong)",
+                color: "var(--fg)",
+                padding: "0.4rem 0.85rem",
+                borderRadius: 8,
+                fontSize: "0.82rem",
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              <span aria-hidden="true">⬇ </span>Download report (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadJson(stored, stored.sha256)}
+              title="Download the full analysis result as a JSON file"
+              style={{
+                background: "var(--bg-soft)",
+                border: "1px solid var(--border-strong)",
+                color: "var(--fg)",
+                padding: "0.4rem 0.85rem",
+                borderRadius: 8,
+                fontSize: "0.82rem",
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              <span aria-hidden="true">⬇ </span>Download JSON
+            </button>
+          </span>
         </div>
         <p style={{ color: "var(--fg-dim)", fontSize: "0.85rem" }}>
           {result.threat_feed_checked
@@ -665,6 +709,8 @@ export function ReportBody({ result }: { result: AnalysisResult }): React.JSX.El
           ))}
         </section>
       )}
+
+      <StaticFindingsCard groups={staticFindings(result)} />
 
       {lolbasHits.length > 0 && (
         <section

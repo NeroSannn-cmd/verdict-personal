@@ -11,8 +11,10 @@ export type UploadValidationResult =
 
 export function validateUpload(file: File): UploadValidationResult {
   if (file.size > MAX_UPLOAD_BYTES) {
-    const mib = (file.size / (1024 * 1024)).toFixed(1);
-    return { ok: false, reason: `File is ${mib} MiB. Max is 25 MiB.` };
+    // Exact counts: rounded to MiB, one byte over reads as "25.0, max is 25".
+    const bytes = (n: number) => n.toLocaleString("en-US");
+    const reason = `File is ${bytes(file.size)} bytes. Max is ${bytes(MAX_UPLOAD_BYTES)} bytes (25 MiB).`;
+    return { ok: false, reason };
   }
   if (file.size === 0) {
     return { ok: false, reason: "File is empty." };
