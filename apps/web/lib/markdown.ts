@@ -1,16 +1,16 @@
-// apps/web/lib/markdown.tsx
+// apps/web/lib/markdown.ts
 //
-// Safe markdown renderer for LLM-generated content.
+// Markdown renderer for model-written text, which is hostile: the sample can
+// steer what the model writes. The output holds no element that runs code,
+// fetches anything or navigates:
+//   - raw HTML is dropped by rehype-sanitize (there is no rehype-raw);
+//   - an image is replaced by its alt text;
+//   - a link is replaced by its text, followed by the web address it named, so a
+//     URL taken from a sample can be read and copied but not clicked.
 //
-// Threat model: LLM output is treated as untrusted. We pass it through
-// react-markdown + remark-gfm with rehype-sanitize using the default
-// schema — no inline scripts, no `javascript:` hrefs, no <style>.
-//
-// Verdict doesn't ship Tailwind. Prose-style typography is implemented
-// here via a colocated style block keyed off the component's root class
-// so it doesn't bleed into the rest of the app.
+// Written with createElement, not JSX, so that `node --test` can load it.
 
-import * as React from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
@@ -20,18 +20,36 @@ export interface MarkdownProps {
   className?: string;
 }
 
-export function Markdown({ content, className }: MarkdownProps): React.JSX.Element {
+function textOf(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  return Array.isArray(node) ? node.map(textOf).join("") : "";
+}
+
+function InertLink({ href, children }: { href?: string; children?: ReactNode }): ReactElement {
+  const text = textOf(children);
+  // Only a web address is worth showing, and not twice for a bare URL.
+  const shown =
+    href && /^https?:\/\//i.test(href) && href !== text && href !== `http://${text}`;
+  return createElement("span", null, children, shown ? ` (${href})` : null);
+}
+
+function InertImage({ alt }: { alt?: string }): ReactElement {
+  return createElement("span", null, alt ? `[image: ${alt}]` : "[image]");
+}
+
+const components = { a: InertLink, img: InertImage };
+
+export function Markdown({ content, className }: MarkdownProps): ReactElement {
   const rootClass = ["verdict-md", className].filter(Boolean).join(" ");
-  return (
-    <div className={rootClass}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
-      >
-        {content}
-      </ReactMarkdown>
-      <style>{markdownStyles}</style>
-    </div>
+  return createElement(
+    "div",
+    { className: rootClass },
+    createElement(
+      ReactMarkdown,
+      { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeSanitize], components },
+      content,
+    ),
+    createElement("style", null, markdownStyles),
   );
 }
 
@@ -58,14 +76,6 @@ const markdownStyles = `
 .verdict-md p {
   margin: 0.75em 0;
   color: var(--fg-dim);
-}
-.verdict-md a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-color: rgba(127, 219, 255, 0.35);
-}
-.verdict-md a:hover {
-  color: var(--accent-hover);
 }
 .verdict-md ul,
 .verdict-md ol {

@@ -6,7 +6,7 @@
         "name": "next"
       }
     ],
-    "strictNullChecks": true
+    "allowImportingTsExtensions": true
   },
   "include": [
     "**/*.ts",
@@ -15,5 +15,5 @@
     "next.config.js",
     ".next/types/**/*.ts"
   ],
-  "exclude": ["node_modules", "**/*.test.ts"]
+  "exclude": ["node_modules"]
 }
