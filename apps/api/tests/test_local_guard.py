@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import runpy
+import sys
 import tempfile
 from pathlib import Path
 
@@ -282,6 +283,8 @@ def test_an_empty_origin_list_refuses_every_browser(monkeypatch):
 def test_run_py_binds_loopback_only(monkeypatch):
     seen: dict = {}
     monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: seen.update(kw))
+    # Run as __main__ it reads the command line, which here is pytest's.
+    monkeypatch.setattr(sys, "argv", ["run.py"])
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "run.py"), run_name="__main__")
     assert seen["host"] == "127.0.0.1"
     assert seen["proxy_headers"] is False
