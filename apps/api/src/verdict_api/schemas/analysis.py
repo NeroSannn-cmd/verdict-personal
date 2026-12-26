@@ -109,7 +109,8 @@ class PeInfo(BaseModel):
 
     # Section names + their entropy. High-entropy (>7.0) sections are a classic
     # packer signal worth surfacing to the LLM chain in #19.
-    sections: list[dict[str, str | int | float]] = Field(default_factory=list)
+    # entropy is None where it was not measured.
+    sections: list[dict[str, str | int | float | None]] = Field(default_factory=list)
 
     imports: list[str] = Field(default_factory=list)  # DLL names
     # function-level: VirtualAlloc, CreateRemoteThread, ...
