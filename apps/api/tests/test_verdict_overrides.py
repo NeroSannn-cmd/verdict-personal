@@ -252,3 +252,35 @@ def test_a_section_table_that_may_be_cut_is_not_cleared(count: int, expected: st
     pe = _tier1_pe(sections=[{"name": ".s", "entropy": 1.0}] * count)
     label, _, _ = chain_mod._clamp_for_signed_software(_result(pe=pe), "suspicious", 0.6, "s")
     assert label == expected
+
+
+# -- catalogue markers found in the file's text are contrary evidence --------- #
+
+_MARKERS = ["advfirewall set allprofiles state off", "files have been encrypted"]
+
+
+@pytest.mark.parametrize("make_pe", [_tier1_pe, _trusted_pe], ids=["tier1", "tier2"])
+@pytest.mark.parametrize("markers", [_MARKERS[:1], _MARKERS], ids=["one", "two"])
+@pytest.mark.parametrize("label,expected", [
+    ("suspicious", "suspicious"), ("likely_malicious", "suspicious"),
+])
+def test_a_behaviour_marker_stops_the_clean_clamp(make_pe, markers, label, expected):
+    result = _result(pe=make_pe()).model_copy(update={"behavior_markers": markers})
+    new_label, _, _ = chain_mod._clamp_for_signed_software(result, label, 0.95, "s")
+    assert new_label == expected
+
+
+def test_no_behaviour_marker_still_clears():
+    result = _result(pe=_tier1_pe()).model_copy(update={"behavior_markers": []})
+    label, _, _ = chain_mod._clamp_for_signed_software(result, "likely_malicious", 0.95, "s")
+    assert label == "clean"
+
+
+@pytest.mark.parametrize("markers,line", [
+    ([], "behavior_markers=none"),
+    (_MARKERS, f"behavior_markers={_MARKERS}"),
+])
+def test_the_model_is_told_about_behaviour_markers(markers, line):
+    result = _result(pe=_tier1_pe()).model_copy(update={"behavior_markers": markers})
+    assert line in chain_mod._build_triage_prompt(result)
+    assert "behaviour marker" in chain_mod._TRIAGE_HARD_RULES

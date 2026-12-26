@@ -297,7 +297,7 @@ _TRIAGE_HARD_RULES = (
     "evidence means any of: a YARA hit, a code-injection import pair (allocator "
     "+ remote-thread/exec primitive), a packed / high-entropy section, an OLE "
     "macro auto-exec, an execution-capable PDF, a lolbas entry, is_driver=true, "
-    "or a suspicious kernel import. Decide as follows:\n"
+    "a suspicious kernel import, or a behaviour marker (behavior_markers). Decide as follows:\n"
     "    - If there is NO contrary static evidence AND no file_hash_known_bad AND "
     "no multi-source community consensus (rule 8a) → the verdict SHOULD be "
     "'clean' with HIGH confidence (~0.8). The verified signature is the positive "
@@ -307,8 +307,8 @@ _TRIAGE_HARD_RULES = (
     "installers).\n"
     "    - If there IS contrary static evidence, the signature does NOT make the "
     "file 'clean': it proves who signed the bytes, not what they do. Judge the "
-    "evidence. A packed section, a lolbas entry, a driver or a kernel import "
-    "without a STRONG flag tops out at 'suspicious'.\n"
+    "evidence. A packed section, a lolbas entry, a behaviour marker, a driver "
+    "or a kernel import without a STRONG flag tops out at 'suspicious'.\n"
     "    - A STRONG flag (a YARA detection, a code-injection import pair, an OLE "
     "macro auto-exec, or an execution-capable PDF) is not softened by the "
     "signature at all: such a file is at least 'suspicious' and may be "
@@ -598,15 +598,18 @@ def _contrary_static_evidence(result: AnalysisResult) -> str | None:
     stops the signed-software clamps from setting 'clean'. Returns a label.
 
     A static red flag (which includes a packed section), a LOLBAS reference, a
-    driver, a suspicious kernel import, or a section whose entropy was not or may
-    not have been measured, so that packing cannot be ruled out. Kernel imports are matched by
-    name, so ``ntdll`` calls of the same names count too.
+    behaviour marker found in the file's text, a driver, a suspicious kernel
+    import, or a section whose entropy was not or may not have been measured, so
+    that packing cannot be ruled out. Kernel imports are matched by name, so
+    ``ntdll`` calls of the same names count too.
     """
     red = _static_red_flag(result)
     if red is not None:
         return red
     if result.lolbas_hits:
         return "LOLBAS reference"
+    if result.behavior_markers:
+        return "behaviour marker"
     pe = result.pe
     if pe is None:
         return None
@@ -1312,6 +1315,8 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
         f"{native_line}"
         f"{impersonation_line}"
         f"{lolbas_line}"
+        # Fixed catalogue literals, never the sample's own bytes.
+        f"behavior_markers={result.behavior_markers[:16] or 'none'}\n"
         f"pe={pe_block}\n"
         f"ole={ole_block}\n"
         f"pdf={pdf_block}\n"
