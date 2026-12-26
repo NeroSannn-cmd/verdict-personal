@@ -106,8 +106,14 @@ def _public_url(url: str) -> str | None:
     # Parsers disagree on where a host ends when a backslash is involved.
     if parts.scheme not in ("http", "https") or "\\" in parts.netloc:
         return None
-    hostport = _HOSTPORT.fullmatch(parts.netloc.rpartition("@")[2])
+    userinfo, _, address = parts.netloc.rpartition("@")
+    hostport = _HOSTPORT.fullmatch(address)
     if hostport is None:
+        return None
+    # An unencoded "/", "?" or "#" in a password ends the host early, so that
+    # "user:12/rest@host" reads as a port and a path. Such a URL is not sent.
+    later = parts.path + parts.query + parts.fragment
+    if not userinfo and hostport.group(2) is not None and "@" in later:
         return None
     host, port = _public_host(hostport.group(1)), hostport.group(2)
     if host is None or (port and int(port) > 65535):

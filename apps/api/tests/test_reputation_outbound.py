@@ -324,3 +324,29 @@ def test_route_does_not_send_a_database_password(monkeypatch):
     assert TOKEN not in body["reputation_checked"]
     assert body["sha256"] in body["reputation_checked"]
     assert seen and TOKEN not in " ".join(seen)
+
+
+# -- a password with an unencoded '/', '?' or '#' moves the end of the host --- #
+
+
+@pytest.mark.parametrize("url", [
+    "http://john.doe:1234/Secr3t@example.com/",
+    "http://alice.smith:12?pw@example.com",
+    "http://alice.smith:12#pw@example.com",
+    "http://alice.smith:/Secr3t@example.com/",
+    "http://alice.smith:?Secr3t@example.com/",
+])
+def test_a_password_read_as_port_and_path_is_not_sent(url: str):
+    assert outbound_value("url", url) is None
+    assert reputation.reputation_candidate_values(IocBundle(urls=[url])) == []
+
+
+@pytest.mark.parametrize("url,sent", [
+    ("http://example.com/@types/node", "http://example.com/@types/node"),
+    ("http://example.com:8080/a/b", "http://example.com:8080/a/b"),
+    ("http://example.com:8080/a?b=c", "http://example.com:8080/a"),
+    ("http://u:p@example.com:8080/@x", "http://example.com:8080/@x"),
+    ("http://example.com/a?mail=x@example.com", "http://example.com/a"),
+])
+def test_an_at_sign_elsewhere_does_not_stop_a_url(url: str, sent: str):
+    assert outbound_value("url", url) == sent
