@@ -207,25 +207,6 @@ em {
   border-radius: 999px;
   background: var(--bg-soft);
 }
-/* Header sign-in CTA for returning, signed-out visitors. Signed-in users are
-   server-redirected to /analyze before this header renders, so this only ever
-   shows to anonymous traffic. */
-.topbar-signin {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 0.78rem;
-  color: var(--fg-dim);
-  padding: 0.3rem 0.85rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: transparent;
-  text-decoration: none;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
-}
-.topbar-signin:hover {
-  color: var(--fg);
-  border-color: var(--accent);
-  background: var(--bg-soft);
-}
 
 /* Live "online" blip — a green dot with an expanding halo. */
 .status::before {
@@ -269,59 +250,6 @@ h1 {
   font-size: 1.0625rem;
   color: var(--fg-dim);
   max-width: 62ch;
-}
-
-.waitlist {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  max-width: 520px;
-  margin-top: 0.5rem;
-}
-
-.waitlist input[type="email"] {
-  flex: 1;
-  min-width: 220px;
-  background: var(--bg-soft);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.75rem 0.875rem;
-  font-size: 0.95rem;
-  font-family: inherit;
-  outline: none;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-.waitlist input[type="email"]::placeholder {
-  color: var(--fg-faint);
-}
-.waitlist input[type="email"]:focus {
-  border-color: var(--accent);
-}
-.waitlist input[type="email"]:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.waitlist button {
-  background: var(--accent);
-  color: var(--bg);
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  padding: 0.75rem 1.25rem;
-  font-size: 0.95rem;
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.waitlist button:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-}
-.waitlist button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .error {
@@ -421,41 +349,6 @@ h1 {
   color: var(--accent);
 }
 
-.powered {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem 0 0;
-  border-top: 1px solid var(--border);
-}
-.powered-label {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 0.78rem;
-  color: var(--fg-faint);
-  letter-spacing: 0.02em;
-}
-.powered-link {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--fg);
-  padding: 0.3rem 0.5rem;
-  border-radius: 6px;
-  transition: background 120ms ease;
-}
-.powered-link:hover {
-  background: var(--bg-soft);
-  color: var(--fg);
-}
-.powered-logo {
-  border-radius: 4px;
-  object-fit: contain;
-}
-.powered-name {
-  font-size: 0.9rem;
-  font-weight: 500;
-}
-
 footer {
   margin-top: auto;
   padding-top: 1.5rem;
@@ -469,15 +362,6 @@ footer {
 }
 footer .sep {
   opacity: 0.5;
-}
-
-/* Report-history rows (app/(authed)/reports/page.tsx). Hover feedback for
-   the whole-row link; the row layout itself is inline-styled on the page. */
-.report-row {
-  transition: background 120ms ease;
-}
-.report-row:hover {
-  background: var(--bg-soft);
 }
 
 /* ------------------------------------------------------------------------- *
@@ -720,18 +604,6 @@ footer .sep {
 }
 .features .feature:nth-child(4) {
   animation-delay: 520ms;
-}
-
-/* Pricing tier cards — hover lift + glow. Entrance is intentionally omitted
-   (the /pricing page is force-dynamic and per-visitor) to avoid any flash;
-   the interaction is purely on hover. */
-.tier-card {
-  transition: transform 200ms ease, box-shadow 200ms ease,
-    border-color 200ms ease;
-}
-.tier-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 36px -16px rgba(127, 219, 255, 0.45);
 }
 
 /* Respect the user's OS-level reduced-motion preference: drop every

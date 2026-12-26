@@ -2,17 +2,8 @@
 
 // apps/web/app/global-error.tsx
 //
-// Root-level error boundary. Renders an entire <html> document because
-// it sits above the root layout — Next renders this when an error
-// bubbles past `app/layout.tsx` (e.g. a thrown error in the layout
-// itself, or any uncaught render error with no nearer boundary).
-//
-// Before this file existed, an SSR throw would surface as a raw 500
-// "Internal Server Error" body, which Chrome would display as its own
-// "This page couldn't load" error UI — that broke the post-upload nav
-// for users hitting Next 16.2.6's `E10 router state header could not
-// be parsed` regression on Cloudflare (see uploader.tsx for the
-// primary mitigation; this is the defense-in-depth layer).
+// Root-level error boundary. It replaces the root layout, so it renders its own
+// <html>.
 
 import * as React from "react";
 
@@ -55,7 +46,7 @@ export default function GlobalError({
             Something went wrong loading this page.
           </h1>
           <p style={{ color: "#a3a3a3", fontSize: "0.95rem", margin: 0 }}>
-            We&apos;ve been notified. Try again — most retries succeed.
+            Try again, or go back to the start page.
           </p>
           {error.digest && (
             <p
@@ -94,9 +85,8 @@ export default function GlobalError({
             >
               Retry
             </button>
-            {/* global-error sits above the App Router and renders its own
-                <html>/<body> — next/link's <Link> doesn't work here per
-                Next docs, the raw <a> is correct. */}
+            {/* A full page load on purpose: this boundary replaces the root
+                layout, so the app router may not be usable. */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a
               href="/"

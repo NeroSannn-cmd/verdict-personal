@@ -2,20 +2,8 @@
 
 // apps/web/app/report/[id]/error.tsx
 //
-// Route-scoped error boundary for the report viewer. Catches any
-// server-render throw on /report/{sha} so the page chrome (root
-// layout, header) stays mounted and the user sees a recovery CTA
-// instead of Chrome's "This page couldn't load" UI.
-//
-// Specifically motivated by Next 16.2.6 + OpenNext 1.17 on Cloudflare
-// occasionally rejecting RSC requests with `E10 router state header
-// could not be parsed` when the browser sends a Next-Router-State-Tree
-// header whose shape the schema-validator doesn't accept (prefetch,
-// back/forward nav, deep-link). The uploader (apps/web/app/analyze/
-// uploader.tsx) now uses a hard window.location.assign for the
-// primary success path, so the most common entry is bug-free; this
-// boundary covers every other entry — bookmark, share, retry,
-// browser-back.
+// Error boundary of the report page: a render error keeps the layout and offers
+// a way back.
 
 import * as React from "react";
 import Link from "next/link";

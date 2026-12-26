@@ -1,17 +1,8 @@
-// apps/web/app/(authed)/report/[id]/detection-explain.ts
+// apps/web/app/report/[id]/detection-explain.ts
 //
-// Client-side, read-only educational layer for the detection-pack cards.
-//
-// PURPOSE: turn each generated rule into a plain-English "what does this
-// actually look for?" explanation, so a researcher (or a student on the free
-// tier reading a public report) learns *why* the rule fires — not just that a
-// download exists. This is presentation only: every input here is already in
-// the DetectionRule the API returns (format, kind, techniques, coverage,
-// content). NO new network calls, NO backend change, NO routing change.
-//
-// Everything is a pure function over static maps + defensive string parsing
-// that can never throw — a malformed rule body degrades to "no extra detail",
-// never an error.
+// Plain-English "what does this rule look for?" text for the detection cards.
+// Pure functions over data already in the rule; a malformed rule body gives no
+// extra detail, never an error.
 
 export type RuleFormat = "yara" | "sigma" | "spl" | "kql" | "sentinel";
 

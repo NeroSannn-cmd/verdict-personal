@@ -2,49 +2,29 @@
 
 // apps/web/app/analyze/uploader.tsx
 //
-// Drag-drop + file-picker uploader. POSTs multipart to
-// /api/proxy/v1/analyze and routes to /report/{sha256} on success.
-//
-// Alpha trade-off: backend POST /v1/analyze is synchronous and returns
-// the full AnalysisResult. We don't actually poll status today — the 4
-// stage timeline animates on a timer for visual feedback. When M3 makes
-// /v1/analyze async, swap the timer loop for the <Progress/> poller.
-//
-// On success we stash the AnalysisResult in sessionStorage keyed by sha
-// so /report/[id] can pick it up — see report/[id]/page.tsx for the
-// rationale (M3 will ship a proper GET /v1/analyze/{sha} cache lookup).
+// Drag-drop and file-picker uploader. Posts the file to the API through
+// /api/proxy and opens the stored report by its analysis_id.
 
 import * as React from "react";
-import Link from "next/link";
 import {
   MAX_UPLOAD_BYTES,
   validateUpload,
-} from "../../../lib/upload-validation";
-import { nextUpsell } from "../../../lib/upsell";
+} from "../../lib/upload-validation";
+import { errorMessage, isAnalysisId, type AnalysisResult } from "../../lib/report";
+import { ReportBody } from "../report/[id]/report-view";
 import { Progress, type StageKey } from "./progress";
-
-interface QuotaInfo {
-  tier?: string;
-  analyses_today?: number;
-  analyses_today_reset_at?: string;
-  quota_limit?: number;
-  remaining?: number;
-}
 
 type UploadState =
   | { kind: "idle" }
-  // After a file is chosen we hold it here and wait for an explicit confirm
-  // before spending the user's quota / firing the upload. Requested by a
-  // tester who wanted a "submit this file?" checkpoint showing the name, so
-  // a mis-dropped file (or fat-fingered picker) doesn't silently burn an
-  // analysis. We keep the File object (not just the name) so the confirm
-  // handler can upload it without re-prompting the picker.
+  // A chosen file waits here for an explicit confirm, so that a mis-dropped
+  // file is not analysed. The File is kept so no second pick is needed.
   | { kind: "confirming"; file: File }
   | { kind: "validating"; fileName: string }
   | { kind: "uploading"; fileName: string; stage: StageKey; percent: number | null }
   | { kind: "error"; message: string }
-  | { kind: "quota_exceeded"; quota: QuotaInfo }
-  | { kind: "done"; sha256: string };
+  | { kind: "done" }
+  // The report could not be saved, so it can only be shown here.
+  | { kind: "unsaved"; result: AnalysisResult };
 
 // Human-readable byte size for the confirmation prompt (B / KB / MB).
 function formatBytes(n: number): string {
@@ -64,7 +44,7 @@ function xhrUpload(
   body: FormData,
   onProgress: (percent: number | null) => void,
   onUploadComplete: () => void,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; retryAfter: string | null }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
@@ -75,7 +55,12 @@ function xhrUpload(
     // Bytes are all on the wire — the server is now triaging/enriching, for
     // which there is no progress signal. Hand control back to the stage timer.
     xhr.upload.onload = () => onUploadComplete();
-    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+    xhr.onload = () =>
+      resolve({
+        status: xhr.status,
+        text: xhr.responseText,
+        retryAfter: xhr.getResponseHeader("retry-after"),
+      });
     xhr.onerror = () => reject(new Error("Network error during upload."));
     xhr.onabort = () => reject(new Error("Upload aborted."));
     xhr.send(body);
@@ -163,7 +148,7 @@ export function Uploader(): React.JSX.Element {
       const formData = new FormData();
       formData.append("file", file);
 
-      const { status, text } = await xhrUpload(
+      const { status, text, retryAfter } = await xhrUpload(
         "/api/proxy/v1/analyze",
         formData,
         (percent) =>
@@ -173,66 +158,26 @@ export function Uploader(): React.JSX.Element {
 
       stopStageTimer();
 
-      if (status === 429) {
-        let quota: QuotaInfo = {};
-        try {
-          const body = JSON.parse(text) as { quota?: QuotaInfo };
-          quota = body.quota ?? {};
-        } catch {
-          /* ignore parse error */
-        }
-        setState({ kind: "quota_exceeded", quota });
-        return;
-      }
-
       if (status < 200 || status >= 300) {
-        setState({ kind: "error", message: readErrorMessage(status, text) });
+        setState({ kind: "error", message: errorMessage(status, text, retryAfter) });
         return;
       }
 
-      let result: { sha256?: string } & Record<string, unknown>;
+      let result: AnalysisResult;
       try {
-        result = JSON.parse(text) as { sha256?: string } & Record<string, unknown>;
+        result = JSON.parse(text) as AnalysisResult;
       } catch {
         setState({ kind: "error", message: "Server returned an unexpected response." });
         return;
       }
-      const sha = typeof result.sha256 === "string" ? result.sha256 : null;
-      if (sha === null || !/^[a-f0-9]{64}$/.test(sha)) {
-        setState({
-          kind: "error",
-          message: "Server returned an unexpected response.",
-        });
+
+      if (!isAnalysisId(result.analysis_id)) {
+        setState({ kind: "unsaved", result });
         return;
       }
-
-      // Stash the AnalysisResult so /report/{sha} can render without a
-      // round-trip. Best-effort: if sessionStorage is full the report
-      // page will fall back to a "re-analyse" prompt.
-      try {
-        sessionStorage.setItem(`verdict.report.${sha}`, JSON.stringify(result));
-      } catch {
-        /* sessionStorage may be unavailable or quota-exceeded */
-      }
-
-      setState({ kind: "done", sha256: sha });
-      // 2026-05-21: deliberate hard navigation (window.location.assign)
-      // instead of router.push. router.push triggers an RSC partial
-      // render — the browser sends the current /analyze router-state
-      // tree, the Worker tries to schema-validate it and throws
-      // `Error: The router state header was sent but could not be
-      // parsed.` (Next.js error E10) intermittently on Next 16.2.6 +
-      // OpenNext 1.17 on Cloudflare. The thrown error escapes to a
-      // 500 → Chrome's "This page couldn't load" UI. A hard navigation
-      // bypasses RSC entirely: fresh document GET, no state-tree
-      // header sent, the page renders top-down on every browser. The
-      // sessionStorage stash (above) survives a hard nav within the
-      // same origin, so /report/[id] picks up the AnalysisResult
-      // exactly as before. UX cost: ~200ms vs an RSC swap — invisible
-      // after a 3–10s analysis. Defense-in-depth: an error.tsx in
-      // /report/[id] catches any residual RSC-path failure if a user
-      // reaches /report via prefetch / back-button / shared link.
-      window.location.assign(`/report/${sha}`);
+      setState({ kind: "done" });
+      // A full page load, so the report page gets its own CSP nonce.
+      window.location.assign(`/report/${result.analysis_id}`);
     } catch (err) {
       stopStageTimer();
       const message =
@@ -339,17 +284,10 @@ export function Uploader(): React.JSX.Element {
             marginRight: "auto",
           }}
         >
-          Uploaded files are analyzed by third-party LLMs (Anthropic, Google).
-          Don&apos;t upload data you&apos;re not authorized to share. See our{" "}
-          <a
-            href="/privacy"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "var(--accent)" }}
-          >
-            Privacy Policy
-          </a>
-          .
+          Files are analyzed on this machine. With an Anthropic API key set,
+          details taken from the file are sent to Anthropic, and CVE ids to OSV
+          and NVD. With reputation lookups on, indicators go to AbuseIPDB, OTX
+          and abuse.ch.
         </p>
       </div>
       )}
@@ -373,7 +311,7 @@ export function Uploader(): React.JSX.Element {
               Submit this file for analysis?
             </strong>
             <p style={{ color: "var(--fg-dim)", fontSize: "0.85rem" }}>
-              This uses one of your daily analyses.
+              The report is stored on this machine.
             </p>
           </div>
 
@@ -498,46 +436,6 @@ export function Uploader(): React.JSX.Element {
         </div>
       )}
 
-      {state.kind === "quota_exceeded" && (
-        <div
-          role="alert"
-          style={{
-            background: "var(--bg-card)",
-            border: "1px solid var(--danger)",
-            borderRadius: 8,
-            padding: "1rem 1.1rem",
-            display: "flex",
-            flexDirection: "column",
-            gap: "0.6rem",
-          }}
-        >
-          <strong style={{ color: "var(--fg)" }}>Daily quota exceeded.</strong>
-          {(() => {
-            const upsell = nextUpsell(state.quota.tier);
-            return (
-              <>
-                <p style={{ color: "var(--fg-dim)", fontSize: "0.9rem" }}>
-                  You&apos;ve used all {state.quota.quota_limit ?? "your"}{" "}
-                  analyses for today.{" "}
-                  {upsell
-                    ? `Upgrade to ${upsell.name} for ${upsell.perDay} a day, or come back when the quota resets.`
-                    : "Come back when the quota resets."}
-                </p>
-                {upsell && (
-                  <Link
-                    href={upsell.href}
-                    className="btn btn-primary"
-                    style={{ alignSelf: "flex-start" }}
-                  >
-                    {upsell.cta} · ${upsell.priceUsdMonthly}/mo
-                  </Link>
-                )}
-              </>
-            );
-          })()}
-        </div>
-      )}
-
       {(state.kind === "uploading" || state.kind === "validating") && (
         <Progress
           activeStage={
@@ -557,15 +455,16 @@ export function Uploader(): React.JSX.Element {
           Analysis complete. Loading report…
         </p>
       )}
+
+      {state.kind === "unsaved" && (
+        <>
+          <p role="alert" style={{ color: "var(--warning)", fontSize: "0.9rem" }}>
+            The report could not be saved. It is shown below and will be gone
+            when you leave this page.
+          </p>
+          <ReportBody result={state.result} />
+        </>
+      )}
     </section>
   );
-}
-
-function readErrorMessage(status: number, text: string): string {
-  try {
-    const body = JSON.parse(text) as { error?: string; detail?: string };
-    return body.error ?? body.detail ?? `Upload failed (${status}).`;
-  } catch {
-    return `Upload failed (${status}).`;
-  }
 }

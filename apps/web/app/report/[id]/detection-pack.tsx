@@ -1,41 +1,14 @@
 "use client";
 
-// apps/web/app/(authed)/report/[id]/detection-pack.tsx
+// apps/web/app/report/[id]/detection-pack.tsx
 //
-// Detection-pack surface on the report page.
-//
-// Status (M3, 2026-06-04): wired to the real dual-rule generator. The server
-// (GET /v1/detections/{sha256}, proxied via /api/proxy) emits TWO honest kinds
-// of rule per language:
-//
-//   * kind="ioc"        — pinned to concrete facts the analysis established
-//                         (the sample's SHA-256 + extracted network IOCs).
-//                         Exact-match, so a LOW (not zero) false-positive rate:
-//                         IOCs retire, infra gets re-used, a hash lands in an
-//                         allowlist. High-confidence candidates, not oracles.
-//   * kind="behavioral" — MITRE ATT&CK technique detections. v3: these are
-//                         real, license-clean community rules selected
-//                         deterministically by the technique the sample
-//                         exhibits — each carries upstream ATTRIBUTION (source /
-//                         author / licence) and a fidelity TIER ("high" alerting
-//                         vs "hunt" lead), both rendered on the card. They match
-//                         a behaviour, so they WILL fire on legitimate software
-//                         that shares it — shipped to be tuned, not enforced.
-//
-// Assurance (orthogonal to kind): YARA is compiled and Sigma is parsed
-// server-side before they're offered; the SIEM queries (SPL / Elastic KQL /
-// Sentinel KQL) are escaped-template "constructed" artifacts that carry a
-// schema note — field names differ across SIEMs and must be mapped. We never
-// ship a rule we didn't validate.
-//
-// Auth posture: the endpoint is Researcher+ only and ownership-scoped. The
-// browser holds no API secret — the proxy mints the Clerk JWT server-side.
-// This component just renders whatever state the API returns:
-//   * 200 available  → rule cards (IOC + behavioral), copy/download per rule
-//   * 200 !available → informational panel (clean/unknown verdict)
-//   * 403            → upgrade prompt (Community tier)
-//   * 404            → "no analysis on your account" (handled defensively)
-//   * other          → error with retry
+// Detection rules for one analysis (GET /v1/detections/{analysis_id}, through
+// /api/proxy). Two kinds per language:
+//   * "ioc": exact match on the file's hash and extracted network indicators.
+//   * "behavioral": vendored community rules picked by the ATT&CK technique the
+//     sample shows, with their attribution. They also match legitimate software.
+// YARA is compiled and Sigma parsed by the API before it offers them; the SIEM
+// queries are templates whose field names must be mapped.
 
 import * as React from "react";
 import {
@@ -101,19 +74,17 @@ interface DetectionPackResponse {
 }
 
 interface DetectionPackProps {
-  sha256: string;
+  analysisId: string;
 }
 
 type State =
   | { kind: "loading" }
   | { kind: "ready"; pack: DetectionPackResponse }
   | { kind: "empty"; reason: string | null }
-  | { kind: "forbidden"; message: string }
   | { kind: "notfound" }
   | { kind: "error"; message: string };
 
-// All five target formats, shown as locked placeholders while loading and
-// (for Community) as the deliverable shape behind the upgrade prompt.
+// All five target formats, shown as placeholders while loading.
 const FORMAT_LABELS: ReadonlyArray<string> = [
   "YARA",
   "Sigma",
@@ -217,11 +188,11 @@ async function copyText(text: string): Promise<boolean> {
 
 // Combine every rule into one downloadable / copyable bundle, each section
 // labelled with its filename so an analyst can split them back out.
-function bundleText(pack: DetectionPackResponse): string {
+function bundleText(pack: DetectionPackResponse, analysisId: string): string {
   const header =
     `# Verdict detection pack — sha256 ${pack.sha256}\n` +
     `# verdict: ${pack.verdict ?? "n/a"} · generated ${pack.generated_utc}\n` +
-    `# http://localhost:3000/report/${pack.sha256}\n`;
+    `# ${window.location.origin}/report/${analysisId}\n`;
   const sections = pack.rules.map(
     (r) =>
       `\n# ===== ${r.label} (${r.kind}) — ${r.filename} =====\n${r.content.trimEnd()}\n`,
@@ -229,7 +200,7 @@ function bundleText(pack: DetectionPackResponse): string {
   return header + sections.join("");
 }
 
-export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element {
+export function DetectionPack({ analysisId }: DetectionPackProps): React.JSX.Element {
   const [state, setState] = React.useState<State>({ kind: "loading" });
   const [copied, setCopied] = React.useState<string | null>(null);
   const copyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,22 +222,9 @@ export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element
     setState({ kind: "loading" });
     try {
       const res = await fetch(
-        `/api/proxy/v1/detections/${encodeURIComponent(sha256)}`,
+        `/api/proxy/v1/detections/${encodeURIComponent(analysisId)}`,
         { cache: "no-store" },
       );
-
-      if (res.status === 403) {
-        let message =
-          "The detection pack is a Researcher feature. Upgrade to export validated detection rules.";
-        try {
-          const body = (await res.json()) as { detail?: { message?: string } };
-          if (body?.detail?.message) message = body.detail.message;
-        } catch {
-          /* keep the default message */
-        }
-        setState({ kind: "forbidden", message });
-        return;
-      }
 
       if (res.status === 404) {
         setState({ kind: "notfound" });
@@ -298,7 +256,7 @@ export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element
         message: "Network error loading the detection pack.",
       });
     }
-  }, [sha256]);
+  }, [analysisId]);
 
   React.useEffect(() => {
     void load();
@@ -306,48 +264,12 @@ export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-      {state.kind === "loading" && <LockedGrid hint="Generating validated rules…" />}
-
-      {state.kind === "forbidden" && (
-        <>
-          <LockedGrid hint="Researcher feature" />
-          <div
-            style={{
-              background: "var(--bg-soft)",
-              border: "1px solid var(--border)",
-              borderRadius: 8,
-              padding: "0.8rem 0.9rem",
-              display: "flex",
-              flexDirection: "column",
-              gap: "0.6rem",
-            }}
-          >
-            <p style={{ color: "var(--fg)", fontSize: "0.88rem", margin: 0 }}>
-              {state.message}
-            </p>
-            <a
-              href="/pricing"
-              style={{
-                alignSelf: "flex-start",
-                background: "var(--accent)",
-                color: "var(--accent-fg, #fff)",
-                padding: "0.5rem 0.95rem",
-                borderRadius: 8,
-                fontSize: "0.85rem",
-                fontWeight: 600,
-                textDecoration: "none",
-              }}
-            >
-              Upgrade to Researcher
-            </a>
-          </div>
-        </>
-      )}
+      {state.kind === "loading" && <PlaceholderGrid hint="Generating validated rules…" />}
 
       {state.kind === "notfound" && (
         <p style={{ color: "var(--fg-dim)", fontSize: "0.85rem" }}>
-          No analysis was found for this sample on your account, so there&apos;s
-          nothing to generate a detection pack from.
+          No stored report has this id, so there&apos;s nothing to generate a
+          detection pack from.
         </p>
       )}
 
@@ -385,6 +307,7 @@ export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element
       {state.kind === "ready" && (
         <ReadyPack
           pack={state.pack}
+          analysisId={analysisId}
           copied={copied}
           flashCopied={flashCopied}
         />
@@ -395,10 +318,12 @@ export function DetectionPack({ sha256 }: DetectionPackProps): React.JSX.Element
 
 function ReadyPack({
   pack,
+  analysisId,
   copied,
   flashCopied,
 }: {
   pack: DetectionPackResponse;
+  analysisId: string;
   copied: string | null;
   flashCopied: (key: string) => void;
 }): React.JSX.Element {
@@ -411,10 +336,10 @@ function ReadyPack({
   const advisoryTechniques = observed.filter((t) => !t.has_reference_rule);
 
   const onCopyAll = async () => {
-    if (await copyText(bundleText(pack))) flashCopied("__all__");
+    if (await copyText(bundleText(pack, analysisId))) flashCopied("__all__");
   };
   const onDownloadAll = () => {
-    triggerTextDownload(`verdict-${pack.sha256.slice(0, 8)}-detection-pack.txt`, bundleText(pack));
+    triggerTextDownload(`verdict-${pack.sha256.slice(0, 8)}-detection-pack.txt`, bundleText(pack, analysisId));
   };
 
   return (
@@ -964,9 +889,9 @@ const cardBtnStyle: React.CSSProperties = {
   cursor: "pointer",
 };
 
-// Five dashed, disabled chips — the locked/loading visual. Mirrors the
-// deliverable shape so the panel doesn't reflow when real buttons arrive.
-function LockedGrid({ hint }: { hint: string }): React.JSX.Element {
+// Five dashed, disabled chips shown while loading. They mirror the shape of the
+// result, so the panel doesn't reflow when the real cards arrive.
+function PlaceholderGrid({ hint }: { hint: string }): React.JSX.Element {
   return (
     <>
       <div
@@ -993,7 +918,6 @@ function LockedGrid({ hint }: { hint: string }): React.JSX.Element {
               fontSize: "0.85rem",
             }}
           >
-            <span aria-hidden="true">🔒</span>
             {label}
           </div>
         ))}

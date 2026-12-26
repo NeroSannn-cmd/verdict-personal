@@ -23,6 +23,10 @@ test("no HSTS, no image optimiser, and the frame and sniffing headers stay", asy
   assert.equal(nextConfig.poweredByHeader, false);
 });
 
+test("next dev does not write agent instruction files into the repo", () => {
+  assert.equal(nextConfig.agentRules, false);
+});
+
 test("no hosted service is a dependency", () => {
   for (const name of Object.keys(dependencies)) {
     assert.doesNotMatch(name, /clerk|neon|stripe|wrangler|opennext|cloudflare/);

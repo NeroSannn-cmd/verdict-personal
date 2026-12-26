@@ -2,49 +2,11 @@
 
 // apps/web/app/report/[id]/iocs-table.tsx
 //
-// Sortable IOC table with hover-to-copy on values. Pure client-side
-// sort — no server hop. Columns: type, value, source, last_seen.
-//
-// The `Ioc` row interface below is a flattened view — it is NOT a
-// direct mirror of the API's `IocBundle` (which is bucketed per type:
-// `ipv4: string[]`, `domains: string[]`, etc.). `report-view.tsx`
-// runs `flattenIocs(bundle) → Ioc[]` before passing data here, so
-// renaming an IocBundle bucket on the pydantic side does not require
-// changing this file — only the flatten step. The pydantic IocBundle
-// shape itself is pinned by `apps/api/tests/test_schema_contract.py`
-// (F27, 2026-05-22). If that contract test fails after a schema
-// change, the only TS file that needs updating is `report-view.tsx`.
+// Sortable indicator table with a copy button per value.
 
 import * as React from "react";
 
-// One feed's verdict for a single IOC value. A row can carry several (one per
-// source). Advisory only — folded from the API's `ioc_reputation` list.
-export interface IocReputationCell {
-  source: string;
-  malicious?: boolean | null;
-  score?: number | null;
-  label?: string | null;
-  // Detail pulled alongside the verdict by the feed. Rendered under the pill
-  // for malicious findings; empty on clean ones (which get a standard line).
-  malware?: string[];
-  categories?: string[];
-  references?: string[];
-}
-
-export interface Ioc {
-  type: string;
-  value: string;
-  source?: string;
-  last_seen?: string;
-  // "What it is / what it's used for" — deterministic per-IOC descriptor from
-  // the API (`ioc_descriptors`, keyed by lowercased value). Presentational.
-  description?: string;
-  // External feed verdicts for this indicator (AbuseIPDB / OTX / abuse.ch).
-  reputation?: IocReputationCell[];
-  // Whether reputation enrichment actually queried this IOC this scan. Drives
-  // the "no result" tag: true + no cells ⇒ "no records"; false ⇒ "not checked".
-  reputationChecked?: boolean;
-}
+import { safeHttps, type Ioc, type IocReputationCell } from "../../../lib/report";
 
 type SortKey = keyof Ioc;
 type SortDir = "asc" | "desc";
@@ -125,13 +87,6 @@ function reputationPill(cell: IocReputationCell, key: string): React.JSX.Element
 // (e.g. AbuseIPDB returned a record with score below the malicious threshold).
 // Framed as absence-of-evidence — it never asserts the IOC is safe.
 const REPUTATION_CLEAN_LINE = "Checked — no abuse reports on file.";
-
-// Only render a feed reference as a clickable link when it's an https URL we
-// can trust to be a real advisory; everything else is dropped (defense in
-// depth — the API only emits https refs, but the UI re-checks).
-function safeHttps(u: string | undefined): u is string {
-  return typeof u === "string" && u.startsWith("https://");
-}
 
 const repDetailRow: React.CSSProperties = {
   fontSize: "0.7rem",
@@ -276,19 +231,6 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
   const [sortDir, setSortDir] = React.useState<SortDir>("asc");
   const [copied, setCopied] = React.useState<string | null>(null);
 
-  // Only render the Source / Last-seen columns when at least one row
-  // actually carries that data. Extracted-from-file IOCs have neither
-  // (those fields are populated from CTI enrichment, which lives in a
-  // separate result field), so showing two permanently-blank columns was
-  // pure noise. They reappear automatically if enriched rows ever flow in.
-  const hasSource = React.useMemo(
-    () => iocs.some((i) => i.source && i.source.length > 0),
-    [iocs],
-  );
-  const hasLastSeen = React.useMemo(
-    () => iocs.some((i) => i.last_seen && i.last_seen.length > 0),
-    [iocs],
-  );
   // The descriptor column is the product's value-add ("what it is / what it's
   // used for"). Render it whenever any row carries one — every IOC normally
   // does, but stay resilient to an older cached result that predates the field.
@@ -315,10 +257,8 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
       { key: "value", label: "Indicator" },
     ];
     if (hasDescription) cols.push({ key: "description", label: "What it is" });
-    if (hasSource) cols.push({ key: "source", label: "Source" });
-    if (hasLastSeen) cols.push({ key: "last_seen", label: "Last seen" });
     return cols;
-  }, [hasDescription, hasSource, hasLastSeen]);
+  }, [hasDescription]);
 
   const sorted = React.useMemo(() => {
     return [...iocs].sort((a, b) => compare(a, b, sortKey, sortDir));
@@ -458,28 +398,6 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
                   }}
                 >
                   {ioc.description ?? ""}
-                </td>
-              )}
-              {hasSource && (
-                <td
-                  style={{
-                    padding: "0.55rem 0.7rem",
-                    color: "var(--fg-dim)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {ioc.source ?? ""}
-                </td>
-              )}
-              {hasLastSeen && (
-                <td
-                  style={{
-                    padding: "0.55rem 0.7rem",
-                    color: "var(--fg-dim)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {ioc.last_seen ?? ""}
                 </td>
               )}
               {hasReputation && (
