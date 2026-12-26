@@ -23,7 +23,7 @@ def _rule(pack, fmt: str) -> str:
 def test_rules_reference_the_stored_analysis() -> None:
     pack = _pack(analysis_id=_ID)
     for fmt in ("yara", "sigma", "spl", "sentinel"):
-        assert f"http://localhost:3000/report/{_ID}" in _rule(pack, fmt), fmt
+        assert f"http://127.0.0.1:3000/report/{_ID}" in _rule(pack, fmt), fmt
         assert f"/report/{'a' * 64}" not in _rule(pack, fmt), fmt
 
 

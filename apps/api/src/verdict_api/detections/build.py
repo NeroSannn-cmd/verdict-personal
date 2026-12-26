@@ -30,6 +30,7 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
+from verdict_api.config import settings
 from verdict_api.detections.reference_rules import (
     behavioral_reference_rules,
     techniques_with_reference_rules,
@@ -410,6 +411,18 @@ def _dq(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _sigma_literal(s: str) -> str:
+    """Escape Sigma's wildcards, so that a value from the sample matches only
+    itself."""
+    return s.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+
+
+def _left_out_note(count: int) -> str:
+    """Splunk reads ``*`` as a wildcard even when quoted and has no escape for
+    it in ``search``, so such a value is left out of the query."""
+    return f"{_plural(count, 'value')} with * left out: Splunk cannot match a literal *"
+
+
 # --------------------------------------------------------------------------- #
 # Format builders                                                             #
 # --------------------------------------------------------------------------- #
@@ -424,7 +437,7 @@ def _report_url(result: AnalysisResult) -> str | None:
     """The web report for this analysis; None if it was not saved."""
     if not result.analysis_id:
         return None
-    return f"http://localhost:3000/report/{result.analysis_id}"
+    return f"{settings.web_url}/report/{result.analysis_id}"
 
 
 def _review_note(result: AnalysisResult) -> str:
@@ -518,9 +531,9 @@ def _build_sigma(
     sha = result.sha256
     detection: dict[str, object] = {}
     if urls:
-        detection["selection_url"] = {"c-uri|contains": urls}
+        detection["selection_url"] = {"c-uri|contains": [_sigma_literal(u) for u in urls]}
     if domains:
-        detection["selection_domain"] = {"c-uri|contains": domains}
+        detection["selection_domain"] = {"c-uri|contains": [_sigma_literal(d) for d in domains]}
     if ips:
         detection["selection_dst_ip"] = {"dst_ip": ips}
     detection["condition"] = "1 of selection_*"
@@ -532,7 +545,7 @@ def _build_sigma(
         "status": "experimental",
         "description": (
             f"Network indicators extracted by Verdict from {_name_part(result)} "
-            f"(verdict: {label}). Exact-match host/URL/IP IOCs. {_review_note(result)}"
+            f"(verdict: {label}). Literal host/URL/IP IOCs. {_review_note(result)}"
         ),
         "author": _BRAND,
         "date": generated.strftime("%Y/%m/%d"),
@@ -562,6 +575,8 @@ def _build_spl(
 ) -> str:
     sha = result.sha256
     clauses: list[str] = []
+    left_out = sum("*" in v for v in (*domains, *urls, *ips))
+    domains, urls, ips = ([v for v in values if "*" not in v] for values in (domains, urls, ips))
     if hashes_all:
         clauses.append("file_hash IN (" + ", ".join(_dq(h) for h in hashes_all) + ")")
     if domains:
@@ -574,6 +589,8 @@ def _build_spl(
     url = _report_url(result)
     link = f" — {url}" if url else ""
     header = f"``` Verdict detection — {label} — sha256 {sha}{link} ```"
+    if left_out:
+        header += f"\n``` {_left_out_note(left_out)} ```"
     return f"{header}\nsearch ({body})\n"
 
 
@@ -832,6 +849,19 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
         urls=urls,
         ips=ips,
     )
+    spl_urls = [u for u in urls if "*" not in u]
+    spl_left_out = len(urls) - len(spl_urls)
+    spl_coverage = siem_coverage
+    if spl_left_out:
+        spl_coverage = _ioc_coverage(
+            file_hash=True,
+            urls=len(spl_urls),
+            domains=len(domains),
+            ipv4=len(ipv4),
+            ipv6=len(ipv6),
+            hashes=embedded_in_buckets,
+        )
+        spl_coverage += f" ({_left_out_note(spl_left_out)})"
     rules.append(
         DetectionRule(
             format="spl",
@@ -840,8 +870,8 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
             filename=f"verdict-{sha8}.spl",
             content=spl_text,
             validation="constructed",
-            ioc_count=siem_ioc_count,
-            coverage=siem_coverage,
+            ioc_count=siem_ioc_count - spl_left_out,
+            coverage=spl_coverage,
             schema_note=_SCHEMA_NOTE,
         )
     )

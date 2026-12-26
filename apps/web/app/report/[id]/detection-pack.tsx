@@ -356,7 +356,7 @@ function ReadyPack({
 
       <RuleGroup
         title="IOC rules"
-        subtitle="Exact-match on this sample's SHA-256 and extracted network indicators. Low false-positive rate — high-confidence candidates, not oracles (IOCs retire, infrastructure gets re-used)."
+        subtitle="Literal match on this sample's SHA-256 and extracted network indicators. Low false-positive rate — high-confidence candidates, not oracles (IOCs retire, infrastructure gets re-used)."
         rules={iocRules}
         copied={copied}
         flashCopied={flashCopied}
@@ -767,7 +767,7 @@ function RuleExplainer({ rule }: { rule: DetectionRule }): React.JSX.Element {
         <div style={explainBlockStyle}>
           <span style={explainLabelStyle}>How it matches</span>
           <p style={explainTextStyle}>
-            Exact-match on indicators this analysis extracted — so it fires only
+            Literal match on indicators this analysis extracted — so it fires only
             on this sample (or infrastructure it reused). Low false-positive
             rate, but indicators retire: treat a hit as high-confidence, not
             proof.

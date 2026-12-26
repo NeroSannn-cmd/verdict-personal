@@ -156,6 +156,8 @@ def test_another_web_port_is_allowed_by_the_api():
     envs = launcher.child_envs({}, 8080, 3123)
     assert envs.api["ALLOWED_ORIGINS"] == '["http://localhost:3123", "http://127.0.0.1:3123"]'
     assert "ALLOWED_ORIGINS" not in launcher.child_envs({}, 8080, 3000).api
+    assert envs.api["WEB_URL"] == "http://127.0.0.1:3123"
+    assert "WEB_URL" not in launcher.child_envs({}, 8080, 3000).api
 
 
 # --- health ------------------------------------------------------------------ #

@@ -161,6 +161,7 @@ def child_envs(base: Mapping[str, str], api_port: int, web_port: int) -> Envs:
         api["ALLOWED_ORIGINS"] = json.dumps(
             [f"http://localhost:{web_port}", f"http://{HOST}:{web_port}"]
         )
+        api["WEB_URL"] = f"http://{HOST}:{web_port}"
     # The web side and its install scripts have no use for the API's keys.
     install = {
         k: v for k, v in api.items() if not k.upper().endswith("_API_KEY") and k != "NODE_ENV"
