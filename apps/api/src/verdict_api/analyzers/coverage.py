@@ -12,6 +12,7 @@ import re
 import zipfile
 from xml.parsers import expat
 
+from verdict_api.analyzers import formulas
 from verdict_api.schemas.analysis import Coverage, FileType, OleInfo, PdfInfo, PeInfo
 
 # Characters of a text file that are sent to the model. A longer one is cut.
@@ -91,16 +92,24 @@ _ACTIVE_ELEMENTS = frozenset({"altChunk", "ddeLink", "oleLink"})
 _ACTIVE_ACTIONS = (
     "ppaction://program", "ppaction://macro", "ppaction://ole", "ppaction://hlinkfile",
 )
-# Spreadsheet elements whose text is a formula, where "|" asks another program.
+# Spreadsheet elements whose text is a formula. In VML they start "Fmla".
 _FORMULA_ELEMENTS = frozenset({
     "f", "formula", "formula1", "formula2", "definedName",
     "calculatedColumnFormula", "totalsRowFormula",
 })
-_QUOTED_RE = re.compile(r'"[^"]*"')
-# Functions that fetch from outside or call into the machine.
-_OUTWARD_FORMULA_RE = re.compile(
-    r"(?i)(?<![a-z0-9])(?:webservice|rtd|image|call|register(?:\.id)?|exec)\s*\("
+# Attributes that hold a formula, a reference or the name of a macro. The "val" of
+# a "cfvo" is one too.
+_FORMULA_ATTRIBUTES = frozenset({
+    "formula", "linkedCell", "listFillRange", "textlink", "macro",
+})
+# The one element allowed inside a formula: Excel's own wrapper in an extension.
+_EXCEL_MAIN = "http://schemas.microsoft.com/office/excel/2006/main"
+# Here "f" is a fraction.
+_MATH_NAMESPACES = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/math",
+    "http://purl.oclc.org/ooxml/officeDocument/math",
 )
+_TEXT_ELEMENTS = frozenset({"instrText", "delInstrText"})
 
 
 def unread_errors(errors: list[str]) -> list[str]:
@@ -126,6 +135,23 @@ class _Active(Exception):
     """A part holds something that can act, or cannot be checked."""
 
 
+class _Open:
+    """An element whose end has not been reached."""
+
+    def __init__(self, namespace: str, element: str) -> None:
+        self.namespace, self.element = namespace, element
+        self.formula = namespace not in _MATH_NAMESPACES and (
+            element in _FORMULA_ELEMENTS or element.startswith("Fmla")
+        )
+        self.text: list[str] = []  # of a formula
+        self.wraps = False  # it holds a formula element
+
+
+def _check_formula(formula: str) -> None:
+    if why := formulas.problem(formula):
+        raise _Active(why)
+
+
 class _PartScan:
     """One XML part, read as a stream so that entities, CDATA and encodings are
     resolved before anything is compared."""
@@ -134,9 +160,8 @@ class _PartScan:
         self.part = part
         self.content_types = part == "[content_types].xml"
         self.root = ""
-        self.element = ""
+        self.open: list[_Open] = []
         self.fields: list[list[str] | None] = []
-        self.formula: list[str] = []
         self.size = 0
 
     def run(self, raw: bytes) -> None:
@@ -173,24 +198,46 @@ class _PartScan:
                 values[local] = value
         return values
 
+    def enter(self, this: _Open) -> None:
+        """Text is read as one piece only if nothing is put inside it."""
+        parent = self.open[-1] if self.open else None
+        if parent is not None and parent.element in _TEXT_ELEMENTS:
+            raise _Active("an element inside a Word field instruction")
+        if parent is not None and parent.formula:
+            if not (
+                parent.element in ("formula1", "formula2")
+                and (this.namespace, this.element) == (_EXCEL_MAIN, "f")
+            ):
+                raise _Active("an element inside a formula")
+            parent.wraps = True
+        self.open.append(this)
+
+    def formula_attributes(self, element: str, attributes: dict[str, str]) -> None:
+        for key, value in attributes.items():
+            local = key.rpartition("}")[2]
+            if local in _FORMULA_ATTRIBUTES or (element, local) == ("cfvo", "val"):
+                _check_formula(value)
+
     def start(self, name: str, attributes: dict[str, str]) -> None:
-        namespace, _, self.element = name.rpartition("}")
+        namespace, _, element = name.rpartition("}")
+        self.enter(_Open(namespace, element))
+        self.formula_attributes(element, attributes)
         if not self.root:
-            self.root = self.element
+            self.root = element
             if self.root not in _PART_ROOTS and not _CUSTOM_PART_RE.fullmatch(self.part):
                 raise _Active("a part of a kind that is not analysed")
-        if self.element in _ACTIVE_ELEMENTS:
-            raise _Active(f"a {self.element} element")
+        if element in _ACTIVE_ELEMENTS:
+            raise _Active(f"a {element} element")
         # Every value: two namespaces may give an element the same attribute.
         if any(mark in v.lower() for v in attributes.values() for mark in _ACTIVE_ACTIONS):
             raise _Active("an action that starts a program or macro")
-        if self.element in _FIELD_ELEMENTS:
+        if element in _FIELD_ELEMENTS:
             if namespace not in _WORD_NAMESPACES:
                 raise _Active("a Word field written in a way that is not read")
             values = self.field_attributes(namespace, attributes)
-            if self.element == "fldSimple":
+            if element == "fldSimple":
                 self.field(values.get("instr", ""))
-            elif self.element == "fldChar":
+            elif element == "fldChar":
                 self.field_mark(values.get("fldCharType", ""))
         elif self.content_types:
             self.content_type(attributes)
@@ -229,23 +276,19 @@ class _PartScan:
         else:
             raise _Active("a Word field whose marks do not match")
 
-    def end(self, name: str) -> None:
-        if name.rpartition("}")[2] in _FORMULA_ELEMENTS and self.formula:
-            bare = "".join(self.formula)
-            # A pipe inside a quoted string is only text. A quoted sheet name or a
-            # bracketed column name may hold a '"' of its own, which would pair with
-            # another and hide what lies between, so then nothing is left out.
-            if "'" not in bare and "[" not in bare:
-                bare = _QUOTED_RE.sub("", bare)
-            self.formula = []
-            if "|" in bare:
-                raise _Active("a formula that can start another program")
-            if _OUTWARD_FORMULA_RE.search(bare):
-                raise _Active("a formula that reaches outside the file")
-        self.element = ""
+    def end(self, _name: str) -> None:
+        this = self.open.pop()
+        if this.formula:
+            formula = "".join(this.text)
+            if this.wraps and formula.strip():
+                raise _Active("a formula split around another element")
+            _check_formula(formula)
 
     def text(self, data: str) -> None:
-        if self.element in ("instrText", "delInstrText"):
+        if not self.open:
+            return
+        this = self.open[-1]
+        if this.element in _TEXT_ELEMENTS:
             self.size += len(data)
             if self.size > _MAX_FIELD_CHARS:
                 raise _Active("too much field text")
@@ -254,8 +297,8 @@ class _PartScan:
                 buffer.append(data)
             elif data.strip():
                 raise _Active("field text outside a field")
-        elif self.element in _FORMULA_ELEMENTS:
-            self.formula.append(data)
+        elif this.formula:
+            this.text.append(data)
 
 
 def _ooxml_problem(data: bytes) -> str | None:
@@ -293,7 +336,10 @@ def _ooxml_problem(data: bytes) -> str | None:
                 except expat.ExpatError:
                     # Office writes old drawing markup that is not well formed.
                     lowered = raw.lower()
-                    marks = (b"instr", b"fldchar", b"altchunk", b"dde", b"ppaction", b"olelink")
+                    marks = (
+                        b"instr", b"fldchar", b"altchunk", b"dde", b"ppaction", b"olelink",
+                        b"fmla",
+                    )
                     if not name.endswith(".vml") or b"\0" in raw or any(
                         m in lowered for m in marks
                     ):

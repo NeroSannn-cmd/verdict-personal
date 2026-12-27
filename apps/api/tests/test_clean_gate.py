@@ -10,7 +10,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from verdict_api.analyzers import coverage, yara_scan
+from verdict_api.analyzers import coverage, formulas, yara_scan
 from verdict_api.analyzers import pe as pe_mod
 from verdict_api.llm import analyze_chain as chain_mod
 from verdict_api.main import app
@@ -218,3 +218,121 @@ def test_an_old_stored_report_loads_as_not_complete():
     stored = _result().model_dump(mode="json")
     del stored["coverage"]
     assert not AnalysisResult.model_validate(stored).coverage.complete
+
+
+_MC = (
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'xmlns:q="urn:q" mc:Ignorable="q"'
+)
+_XM = 'xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"'
+_MATH = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def _sheet(body: str, **extra: str) -> bytes:
+    return package({
+        "xl/workbook.xml": "<workbook><sheets/></workbook>",
+        "xl/worksheets/sheet1.xml": body, **extra,
+    })
+
+
+def _cell(inner: str) -> bytes:
+    return _sheet(f"<worksheet {_MC}><sheetData><row><c>{inner}</c></row></sheetData></worksheet>")
+
+
+def _vml(name: str, value: str) -> bytes:
+    return _sheet("<worksheet/>", **{"xl/drawings/vmlDrawing1.vml": (
+        '<xml xmlns:x="urn:schemas-microsoft-com:office:excel">'
+        f"<x:ClientData><x:{name}>{value}</x:{name}></x:ClientData></xml>"
+    )})
+
+
+def _cfvo(value: str) -> bytes:
+    return _sheet(
+        "<worksheet><conditionalFormatting><cfRule><colorScale>"
+        f'<cfvo type="formula" val="{value}"/>'
+        "</colorScale></cfRule></conditionalFormatting></worksheet>"
+    )
+
+
+def _pivot(value: str) -> bytes:
+    return _sheet("<worksheet/>", **{"xl/pivotCache/pivotCacheDefinition1.xml": (
+        f'<pivotCacheDefinition><cacheFields><cacheField formula="{value}"/></cacheFields>'
+        f'<calculatedItems><calculatedItem formula="{value}"/></calculatedItems>'
+        "</pivotCacheDefinition>"
+    )})
+
+
+def _problem(data: bytes) -> str | None:
+    return coverage._ooxml_problem(data)
+
+
+@pytest.mark.parametrize("data", [
+    _cell("<f><q:a/>cmd|'/c calc'!A0</f>"),
+    _cell("<f><q:a/>WEBSERVICE(A1)</f>"),
+    _cell("<f>WEB<q:a/>SERVICE(A1)</f>"),
+    _cell("<f>1<q:a/></f>"),  # any child, however harmless the text
+    _sheet(f"<worksheet {_XM}><formula1><xm:f>WEBSERVICE</xm:f>(A1)</formula1></worksheet>"),
+    _sheet(f"<worksheet {_XM}><f><xm:f>1</xm:f></f></worksheet>"),
+    _sheet(f"<worksheet {_XM}><formula1><xm:f>WEBSERVICE(A1)</xm:f></formula1></worksheet>"),
+    docx('<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xmlns:q="urn:q">'
+         '<q:a/> DDEAUTO x </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>'),
+    _cfvo("WEBSERVICE(A1)"),
+    _pivot("cmd|'/c calc'!A0"),
+    _vml("FmlaPict", "cmd|'/c calc'!A0"),
+    _vml("FmlaMacro", "CALL(\"a\",\"b\")"),
+    _sheet("<worksheet><oleObject><objectPr macro=\"cmd|'/c x'!A0\"/></oleObject></worksheet>"),
+    _sheet("<worksheet/>", **{"xl/drawings/vmlDrawing1.vml": "<xml><br><x:FmlaPict></xml>"}),
+], ids=[
+    "child-before-pipe", "child-before-call", "child-splits-name", "any-child",
+    "split-around-wrapper", "wrapper-elsewhere", "wrapped-call", "child-in-instruction",
+    "cfvo", "pivot", "vml-pict", "vml-macro", "macro-attribute", "broken-vml",
+])
+def test_a_formula_cannot_hide(data):
+    assert _problem(data)
+
+
+@pytest.mark.parametrize("data", [
+    _sheet(f"<worksheet {_XM}><formula1> <xm:f>Sheet2!$A$1:$A$3</xm:f> </formula1></worksheet>"),
+    _cfvo("$A$1"),
+    _cfvo("50"),
+    _pivot("'Sales amount'*2"),
+    _vml("FmlaLink", "$B$2"),
+    _vml("FmlaMacro", "[0]!Button1_Click"),
+    docx(f'<w:p><m:oMath xmlns:m="{_MATH}"><m:f><m:fPr/><m:num/><m:den/></m:f></m:oMath></w:p>'),
+], ids=["wrapper", "cfvo-ref", "cfvo-number", "pivot", "vml-link", "vml-macro", "fraction"])
+def test_ordinary_formula_places_stay_readable(data):
+    assert _problem(data) is None
+
+
+@pytest.mark.parametrize("formula", [
+    "SUM(A1:B1)", "_xlfn.XLOOKUP(A1,B:B,C:C)", "_xlfn._xlws.FILTER(A1:B9,B1:B9>0)",
+    "IF(AND(A1>0,B1<1),ROUND(A1/B1,2),\"\")", "sum ( (A1:B1) , -(C1) )",
+    "_xlfn.LET(_xlpm.x,A1,_xlpm.x+1)", "LOG10(ATAN2(1,2))",
+    "'My Sheet'!A1&\"|\"&B1", "'It''s (x)'!A1", "SUM(Table1[[#This Row],[a|b]])",
+    "T[a]&\"please call (555)\"", "T['[x']]+1", "\"say \"\"CALL(\"\" now\"", "#REF!+1",
+    "{1,2;3,4}", "Sheet1!$1:$3,Sheet1!$A:$B", "[1]Sheet1!A1", "A1:INDEX(B:B,2)",
+    "@INDEX(A:A,1)", "",
+])
+def test_a_formula_that_only_calculates(formula):
+    assert formulas.problem(formula) is None
+
+
+@pytest.mark.parametrize("formula", [
+    "cmd|'/c calc'!A0", "'cmd|x'!A0", "[1]!'a|b'", "\"a\"&cmd|'/c x'!A0",
+    "'a\"b'!A1+cmd|'/c x'!A0+'c\"d'!A1", "'a\"'!A1&WEBSERVICE(A2)&'b\"'!A1",
+    "SUM(T[a\"])+cmd|' /c x'!A0+SUM(T[b\"])", "T[a\"]&WEBSERVICE(A2)&T[b\"]",
+    "_xlfn.WEBSERVICE(A1)", "webservice (A1)", "_xlfn._xlws.PY(0,1,A1)",
+    "_xlfn.TRANSLATE(A1,\"en\",\"fr\")", "IMPORTDATA(A1)", "_xlfn.IMAGE(A1)",
+    "RTD(\"a\",,\"b\")", "CALL(\"a\",\"b\")", "REGISTER.ID(\"a\",\"b\")", "MyName(1)",
+    "Sheet1!SUM(1)", "[1]!SUM(1)", "'x.xlam'!SUM(1)", "x\\SUM(1)", "SUM\u200b(1)",
+    "_xlfn.LAMBDA(_xlpm.x,_xlpm.x)(1)", "INDEX(A1,1)(2)", "_xlpm.f(1)",
+    "_xlfn.MAP(A1:A3,_xleta.SUM)", "_xlfn.LET(_xlpm.f,_xleta.SUM,1)",
+    "\"open", "'open", "T[open", "close]",
+])
+def test_a_formula_that_may_do_more(formula):
+    assert formulas.problem(formula)
+
+
+def test_a_long_formula_is_quick():
+    for junk in ('"' * 200_001, "'" * 200_001, "a" * 200_000, "(" * 200_000, "[" * 200_000):
+        formulas.problem(junk)
