@@ -7,6 +7,7 @@ the report speaks against it. All targets are synthetic.
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 
 import pytest
@@ -15,7 +16,7 @@ from verdict_api.analyzers import office
 from verdict_api.llm import analyze_chain as chain_mod
 from verdict_api.schemas.analysis import OleInfo
 
-from .test_analyze_llm_chain import _result
+from .test_analyze_llm_chain import _result, installed_client  # noqa: F401
 
 _BASE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 _URL = "http://a.example.com/t.dotm"
@@ -105,3 +106,25 @@ def test_the_prompt_names_the_loading_targets_and_the_rule():
     assert f"loading_external_relationships=['{_URL}']" in prompt
     assert f"static_red_flag={chain_mod._LOADS_EXTERNAL}" in prompt
     assert "loading_external_relationships lists targets" in chain_mod._TRIAGE_SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("rels,said,expected", [
+    ([_rel("attachedTemplate")], "clean", "unknown"),
+    ([_rel("attachedTemplate")], "suspicious", "suspicious"),
+    ([_rel("hyperlink")], "clean", "clean"),
+    ([_rel("attachedTemplate", "C:\\Templates\\Report.dotx")], "clean", "clean"),
+], ids=["template", "not-lowered", "hyperlink", "local-template"])
+async def test_the_model_cannot_call_a_loading_document_clean(
+    installed_client, rels, said, expected  # noqa: F811
+):
+    reply = json.dumps({"label": said, "confidence": 0.9, "summary": "s"})
+    installed_client([reply, "n", "# R"])
+    result = _result()
+    result.ole = office.analyze(_docx(*rels))[0]
+    assert result.errors == []
+    verdict = await chain_mod.run_analyze_chain(result)
+    assert verdict.label == expected
+    if expected == "unknown":
+        assert verdict.confidence == 0.0
+        assert verdict.summary.startswith("Not called clean")
+        assert chain_mod._LOADS_EXTERNAL in verdict.decisive_signals

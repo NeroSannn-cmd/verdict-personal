@@ -659,6 +659,20 @@ def _clamp_for_unread_file(
     return "unknown", 0.0, f"{note} Model summary: {summary}"[:4000]
 
 
+def _clamp_for_external_load(
+    result: AnalysisResult,
+    label: VerdictLabel,
+    confidence: float,
+    summary: str,
+) -> tuple[VerdictLabel, float, str]:
+    """A document that loads content from outside itself is never 'clean',
+    whatever the model said: what it would load has not been seen."""
+    if label != "clean" or result.ole is None or not result.ole.external_loading:
+        return label, confidence, summary
+    note = "Not called clean: this file loads content from outside itself."
+    return "unknown", 0.0, f"{note} Model summary: {summary}"[:4000]
+
+
 def _contrary_static_evidence(result: AnalysisResult) -> str | None:
     """Static evidence that a valid signature must not wave away: any of it
     stops the signed-software clamps from setting 'clean'. Returns a label.
@@ -1660,8 +1674,10 @@ async def run_analyze_chain(
     exoneration_clamped = clamped_label != label
     label, confidence, summary = clamped_label, clamped_conf, clamped_summary
     label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
-    # Last, so that no clamp above can set 'clean' on a partly read file.
+    # Last, so that no clamp above can set 'clean' on a partly read file or one
+    # that loads external content.
     label, confidence, summary = _clamp_for_unread_file(result, label, confidence, summary)
+    label, confidence, summary = _clamp_for_external_load(result, label, confidence, summary)
 
     # Gate-1: don't enrich/report for clean or unknown.
     if label not in ("likely_malicious", "suspicious"):
