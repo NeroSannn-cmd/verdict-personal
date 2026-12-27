@@ -466,6 +466,10 @@ def _select_candidates(
         for value in sorted(values):
             if taken >= _MAX_PER_TYPE or len(out) >= _MAX_IOCS:
                 return
+            # A password or token can look like a domain or a hash. One found
+            # only in the part of a link that gets stripped is never sent.
+            if value.lower() in bundle.credential_only:
+                continue
             if ioc_type == "hash" and (
                 value.lower() in secrets or value.lower() in bundle.held_hashes
             ):

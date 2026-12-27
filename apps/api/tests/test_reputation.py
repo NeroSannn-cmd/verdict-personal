@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from verdict_api.enrichment import outbound, reputation
+from verdict_api.enrichment.ioc_extract import _bundle_from_blob
 from verdict_api.schemas.analysis import IocBundle
 
 
@@ -449,3 +450,25 @@ async def test_non_200_dropped(monkeypatch):
     _install(monkeypatch, _h)
     out = await reputation.enrich_reputation(IocBundle(ipv4=["1.2.3.4"]))
     assert out == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "git clone https://deploy:Winter.Secret.Pw@git.example.com/r.git",
+        "open https://x.example.com/r#token=Winter.Secret.Pw",
+        "open https://x.example.com/r?next=Winter.Secret.Pw",
+        "psql postgres://app:Winter.Secret.Pw@db.example.com/main",
+    ],
+)
+def test_a_secret_shaped_like_a_domain_is_not_looked_up(text):
+    bundle = _bundle_from_blob(text)
+    sent = [c.sent for c in reputation._select_candidates(bundle)]
+    assert not any("winter.secret.pw" in s.lower() for s in sent)
+
+
+def test_a_domain_also_written_in_the_open_is_still_looked_up():
+    bundle = _bundle_from_blob(
+        "see files.example.com and https://a.example.com/r?next=files.example.com"
+    )
+    assert "files.example.com" in [c.sent for c in reputation._select_candidates(bundle)]
