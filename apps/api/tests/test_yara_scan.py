@@ -350,3 +350,45 @@ def test_clean_input_no_hits():
     # Not strictly empty — there's a tiny chance a future rule matches the
     # phrase. For now the starter ruleset doesn't, so the assertion is exact.
     assert hits == []
+
+
+_PIPE = "named pipe \\\\.\\pipe\\msagent_4f beacon.x64.dll\n"
+_ENCODINGS = {
+    "utf-8": lambda t: t.encode("utf-8"),
+    "utf-16-le": lambda t: b"\xff\xfe" + t.encode("utf-16-le"),
+    "utf-16-be": lambda t: b"\xfe\xff" + t.encode("utf-16-be"),
+}
+
+
+@pytest.mark.parametrize("encode", _ENCODINGS.values(), ids=_ENCODINGS.keys())
+@pytest.mark.parametrize("text,rule", [
+    (_PIPE, "CobaltStrike_Beacon_Strings"),
+    ("Sub AutoOpen()\n x = Shell (cmd)\nEnd Sub\n", "Office_Macro_AutoExec_Combo"),
+    ("(New-Object Net.WebClient).DownloadString('x')\n", "PowerShell_DownloadString"),
+], ids=["ascii-pipe", "ascii-macro", "wide-as-well"])
+def test_a_rule_reads_utf16_text_and_is_named_once(encode, text, rule):
+    pytest.importorskip("yara")
+    hits, errors = yara_scan.scan(encode(text))
+    assert errors == []
+    assert [h.rule for h in hits] == [rule]
+
+
+@pytest.mark.parametrize("encode", _ENCODINGS.values(), ids=_ENCODINGS.keys())
+def test_plain_utf16_text_has_no_hit(encode):
+    pytest.importorskip("yara")
+    assert yara_scan.scan(encode("Minutes of the meeting.\n")) == ([], [])
+
+
+@pytest.mark.parametrize("data", [b"\xff\xfe", b"\xff\xfe\x00", b"\xfe\xff\xd8"])
+def test_a_broken_utf16_file_is_still_scanned(data):
+    pytest.importorskip("yara")
+    assert yara_scan.scan(data) == ([], [])
+
+
+@pytest.mark.parametrize("limit,scanned", [(120, True), (119, False)], ids=["at", "over"])
+def test_a_decoded_text_over_the_limit_is_said(monkeypatch, limit, scanned):
+    pytest.importorskip("yara")
+    monkeypatch.setattr(yara_scan, "_MAX_SCAN_BYTES", limit)
+    data = "\u4e00".encode("utf-16") + ("\u4e00" * 39).encode("utf-16-le")  # 82 bytes, 120 decoded
+    _hits, errors = yara_scan.scan(data)
+    assert (errors == []) is scanned

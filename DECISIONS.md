@@ -80,6 +80,8 @@
 | 2026-12-27 | A PDF dictionary whose `/S` is reached as an action is judged whatever else it holds (no `/O` exemption); a repeated or half-read dictionary means not read in full | Keep the attribute-object exemption; trust pypdf's first value | Either let the file choose what is skipped. pypdf only warns, so its warning is wrapped. Cost: a PDF with a sloppy repeated key reads `unknown` |
 | 2026-12-27 | Judge the catalog's actions, document scripts and page actions before walking every object | Raise the limits | Padding spent the limits and took the floor with it. Text cut at the 256 K limit now also means not read in full |
 | 2026-12-27 | A formula may call only functions on a list of calculations, read token by token; no element may sit inside a formula or field instruction, except Excel's `xm:f` wrapper | A list of dangerous functions; join the text around child elements | New functions were cleared, and text after a child was dropped. Cost: `LAMBDA`, `MAP`, user-defined functions and `cfvo` or pivot formulas with other calls read `unknown`. The owner should confirm the list |
+| 2026-12-27 | Scan a UTF-16 file with a byte order mark twice, raw and as the UTF-8 it decodes to; rule files unchanged | Add `wide` to every string | That edits detection logic, and `wide` misses regex and big-endian cases. Cost: such a file is scanned twice |
+| 2026-12-27 | A refused chunked body over the limit is answered 413, and any number of byte order marks or format characters are skipped before the markup check | Answer 503 for both | It was a 500, and two marks hid markup |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every

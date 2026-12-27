@@ -14,6 +14,9 @@ Design:
        could be probed against the API to bisect rule conditions. We expose
        rule name + meta + tags only.
 
+A UTF-16 file with a byte order mark is also scanned as the UTF-8 it decodes to,
+so that rules written for single-byte strings read its text too.
+
 Resource bounds:
 - Scan timeout (5 s) — defends against pathological rules with catastrophic
   backtracking against a 25 MB sample.
@@ -42,6 +45,7 @@ _RULES_DIR = pathlib.Path(__file__).parent.parent.parent.parent / "rules"
 _SCAN_TIMEOUT_SEC = 5
 _MAX_HITS = 16
 _MAX_SCAN_BYTES = 32 * 1024 * 1024  # defence-in-depth on 25 MB route cap
+_UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
 
 
 class _RuleSet:
@@ -137,12 +141,20 @@ def scan(data: bytes) -> tuple[list[YaraHit], list[str]]:
 
     matches: list[Any] = []
     errors: list[str] = []
+    views = [data]
+    if data.startswith(_UTF16_MARKS):
+        decoded = data.decode("utf-16", errors="replace").encode("utf-8")
+        if len(decoded) > _MAX_SCAN_BYTES:
+            errors.append("yara: the decoded text is too large to scan")
+        else:
+            views.append(decoded)
     for rules in compiled:
-        try:
-            matches.extend(rules.match(data=data, timeout=_SCAN_TIMEOUT_SEC))
-        except Exception as e:  # noqa: BLE001
-            # yara.TimeoutError, yara.Error — absorb, don't blow the request.
-            errors.append(f"yara.match: {e.__class__.__name__}")
+        for view in views:
+            try:
+                matches.extend(rules.match(data=view, timeout=_SCAN_TIMEOUT_SEC))
+            except Exception as e:  # noqa: BLE001
+                # yara.TimeoutError, yara.Error — absorb, don't blow the request.
+                errors.append(f"yara.match: {e.__class__.__name__}")
 
     hits: list[YaraHit] = []
     seen: set[str] = set()

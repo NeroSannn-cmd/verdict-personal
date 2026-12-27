@@ -119,12 +119,16 @@ class AdmissionMiddleware:
         if self.held >= self.RUNNING + self.WAITING:
             # A reply sent while the body is still arriving is lost behind the
             # web proxy, which then shows a network error.
-            await self._discard_body(receive)
-            response = JSONResponse(
-                {"detail": "too many uploads are being analysed"},
-                503,
-                headers={"Retry-After": str(self.RETRY_AFTER_SECONDS)},
-            )
+            try:
+                await self._discard_body(receive)
+            except HTTPException as e:  # over the limit; no handler is above here
+                response = JSONResponse({"detail": e.detail}, e.status_code)
+            else:
+                response = JSONResponse(
+                    {"detail": "too many uploads are being analysed"},
+                    503,
+                    headers={"Retry-After": str(self.RETRY_AFTER_SECONDS)},
+                )
             await response(scope, receive, send)
             return
 

@@ -170,3 +170,19 @@ async def test_a_refused_body_is_read_before_the_reply(chunks, read):
     await gate(scope, receive, send)
     assert sent[0]["status"] == 503
     assert sent[0]["read"] == read
+
+
+@pytest.mark.parametrize("megabytes,status", [(30, 503), (31, 413)], ids=["at", "over"])
+def test_a_busy_server_answers_a_chunked_body_over_the_limit(monkeypatch, megabytes, status):
+    monkeypatch.setattr(AdmissionMiddleware, "RUNNING", 0)
+    monkeypatch.setattr(AdmissionMiddleware, "WAITING", 0)
+
+    def chunks():
+        for _ in range(megabytes):
+            yield bytes(1024 * 1024)
+
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/v1/analyze", content=chunks(),
+        headers={"content-type": "multipart/form-data; boundary=b"},
+    )
+    assert response.status_code == status, response.text

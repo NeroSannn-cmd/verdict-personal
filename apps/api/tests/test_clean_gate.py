@@ -336,3 +336,25 @@ def test_a_formula_that_may_do_more(formula):
 def test_a_long_formula_is_quick():
     for junk in ('"' * 200_001, "'" * 200_001, "a" * 200_000, "(" * 200_000, "[" * 200_000):
         formulas.problem(junk)
+
+
+_BOM = b"\xef\xbb\xbf"
+_PAGE = b"<html><script>x()</script></html>"
+
+
+@pytest.mark.parametrize("data", [
+    _BOM + _PAGE, _BOM * 2 + _PAGE, _BOM * 5 + _PAGE, _BOM + b" \r\n" + _BOM + _PAGE,
+    "\u200b\u2060<a>".encode(), _BOM * 2 + rb"{\rtf1 x}",
+], ids=["one", "two", "many", "spaced", "zero-width", "rtf"])
+def test_marks_do_not_hide_markup(verdict_of, data):
+    report = verdict_of(data, "n.txt")
+    assert any("markup" in n for n in report["coverage"]["not_checked"])
+    assert report["verdict"]["label"] != "clean"
+
+
+@pytest.mark.parametrize("data", [
+    _BOM + _TEXT, _BOM * 2 + _TEXT, b"a < b\n", _TEXT + _PAGE, _BOM * 2, b" \n",
+], ids=["one", "two", "less-than", "later", "only-marks", "blank"])
+def test_marks_before_a_plain_text_are_not_markup(data):
+    kind = FileType(detected="text", magic_hex="", confidence="likely")
+    assert coverage.assess(data, kind, "a.txt", None, None, None, []).complete

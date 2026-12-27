@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 import zipfile
 from xml.parsers import expat
 
@@ -131,6 +132,15 @@ def decode_text(data: bytes) -> str | None:
     except UnicodeDecodeError:
         return None
     return None if _STRAY_CONTROL_RE.search(text) else text
+
+
+def _starts_as_markup(text: str) -> bool:
+    """Whether markup or rich text follows whatever cannot be seen: spaces, byte
+    order marks and other format characters, however many."""
+    for at, char in enumerate(text):
+        if not (char.isspace() or unicodedata.category(char) == "Cf"):
+            return text.startswith(("{\\rt", "<"), at)
+    return False
 
 
 class _Active(Exception):
@@ -414,7 +424,7 @@ def assess(
         text = decode_text(data)
         if text is None:
             problems.append("bytes that are not plain text")
-        elif text.lstrip().startswith(("{\\rt", "<")):
+        elif _starts_as_markup(text):
             problems.append("markup or rich text, which is not analysed")
         elif len(text) > TEXT_BUDGET:
             problems.append("a text too long to be sent whole to the model")
