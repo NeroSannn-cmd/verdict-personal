@@ -1,0 +1,42 @@
+# Third-party notices
+
+This repository includes work by others. Each item stays under its own terms.
+The full licence texts are in [`third_party_licenses/`](third_party_licenses/).
+
+## Detection rules
+
+In `apps/api/src/verdict_api/detections/reference/`. Each rule's author and
+source link are recorded in `index.json` there.
+
+| Project | Licence | Text |
+|---|---|---|
+| [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma) | Detection Rule License 1.1 | [SigmaHQ-DRL-1.1.md](third_party_licenses/SigmaHQ-DRL-1.1.md) |
+| [Neo23x0/signature-base](https://github.com/Neo23x0/signature-base) | Detection Rule License 1.1 | [signature-base-DRL-1.1.md](third_party_licenses/signature-base-DRL-1.1.md) |
+| [splunk/security_content](https://github.com/splunk/security_content), Copyright 2026 Splunk Inc. | Apache License 2.0 | [splunk-security_content-Apache-2.0.txt](third_party_licenses/splunk-security_content-Apache-2.0.txt) |
+| [Azure/Azure-Sentinel](https://github.com/Azure/Azure-Sentinel), Copyright (c) Microsoft Corporation | MIT | [Azure-Sentinel-MIT.txt](third_party_licenses/Azure-Sentinel-MIT.txt) |
+| [reversinglabs/reversinglabs-yara-rules](https://github.com/reversinglabs/reversinglabs-yara-rules), Copyright (c) 2020 ReversingLabs | MIT | [reversinglabs-yara-rules-MIT.txt](third_party_licenses/reversinglabs-yara-rules-MIT.txt) |
+
+## Fonts
+
+Geist and Geist Mono, in `apps/web/app/fonts/`, from
+[vercel/geist-font](https://github.com/vercel/geist-font), SIL Open Font
+License 1.1: [geist-font-OFL-1.1.txt](third_party_licenses/geist-font-OFL-1.1.txt).
+
+## Reference data
+
+- The table of Windows built-in programs in
+  `apps/api/src/verdict_api/enrichment/lolbas.py` was compiled by hand with
+  reference to the [LOLBAS project](https://lolbas-project.github.io/)
+  (GPL-3.0). No LOLBAS files are included.
+- Technique names and IDs are from [MITRE ATT&CK](https://attack.mitre.org/).
+  ATT&CK is a registered trademark of The MITRE Corporation.
+- The list of top-level domains in `enrichment/_tlds.py` is a snapshot of the
+  IANA list.
+
+## Not covered by any licence here
+
+`apps/api/src/verdict_api/analyzers/_authenticode_roots.pem` holds Microsoft's
+root certificates, generated from the
+[mscerts](https://github.com/ralphje/mscerts) package. That package states that
+the certificate bundle is Microsoft's proprietary material and that it grants no
+right to redistribute it.

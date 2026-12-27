@@ -89,3 +89,8 @@ The one command was run from a fresh clone on Windows. On Linux only the launche
 stop handling was checked, with stand-in tools in place of uv, Node.js and pnpm: Ctrl+C and a
 normal `kill` leave nothing behind, `kill -9` leaves the servers running. macOS has not been
 tried.
+
+## Licences
+
+Bundled detection rules, fonts and reference data belong to their authors. See
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
