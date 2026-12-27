@@ -1447,8 +1447,8 @@ def _build_evidence(
             f"autoexec_triggers={ole.autoexec_triggers[:10]} "
             f"suspicious_patterns={ole.suspicious_patterns[:10]} "
             f"encrypted={ole.encrypted} xlm_macros={ole.has_xlm} "
-            f"loading_external_relationships={ole.external_loading[:5]} "
-            f"external_relationships={ole.external_relationships[:5]}"
+            f"loading_external_relationships={ole.external_loading[:_MAX_PROMPT_IOCS]} "
+            f"external_relationships={ole.external_relationships[:_MAX_PROMPT_IOCS]}"
         )
 
     pdf_block = "absent"

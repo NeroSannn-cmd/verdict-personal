@@ -174,6 +174,8 @@ def _with_error(error: str) -> AnalysisResult:
     "yara: import failed (ImportError)",
     "yara: compile failed (SyntaxError)",
     "something.new: ValueError",
+    "office.rels: more than 32 external targets",
+    "office.rels: a long external target was cut",
 ])
 async def test_the_model_cannot_call_an_unread_file_clean(installed_client, error):  # noqa: F811
     client = installed_client([_CLEAN])
@@ -188,8 +190,6 @@ async def test_the_model_cannot_call_an_unread_file_clean(installed_client, erro
 @pytest.mark.parametrize("error", [
     "strings: list cut to the first 2048",
     "ioc_extract: domains cut to 128 of 200",
-    "office.rels: more than 32 external targets",
-    "office.rels: a long external target was cut",
     "pdf.page_count_capped: actual=1001",
     "pe.verify: trusted root list not installed, signer chain not checked",
 ])

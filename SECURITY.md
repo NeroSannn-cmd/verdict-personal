@@ -12,6 +12,9 @@ exposed to a network.
 | `suspicious` | Something in the file, or the model, warrants a closer look. | That it is malicious. |
 | `likely_malicious` | A known-bad match, or evidence in the file together with the model's judgement. | Attribution, or what the file does when run. |
 
+PDF and Office files are never `clean`: clearing one would mean reading it exactly as the program
+that opens it does, and this app cannot promise that.
+
 A file on the built-in list of known Windows files, matched by hash, is marked `clean` with no
 model and no other check. Without an Anthropic API key there is no verdict for any other file.
 

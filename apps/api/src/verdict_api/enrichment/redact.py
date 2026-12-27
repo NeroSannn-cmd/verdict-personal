@@ -40,7 +40,10 @@ def _browser_authority(scheme: str, rest: str) -> str | None:
     # A browser also passes over any slashes before the host.
     authority = _BROWSER_END.split(rest.lstrip("\\/"), maxsplit=1)[0]
     host = authority.rpartition("@")[2]
-    if not (other and host and _HOSTPORT.fullmatch(host)) or host.lower() == other.lower():
+    if not (host and _HOSTPORT.fullmatch(host)) or host.lower() == other.lower():
+        return None
+    # With no plain host to compare, ask for a dot: "https://\\w+" is a pattern.
+    if not other and "." not in host:
         return None
     return authority
 

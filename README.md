@@ -44,6 +44,8 @@ If a port is taken: `uv run scripts/run.py --api-port 8081 --web-port 3001`.
 - With an Anthropic API key, a model reads that summary (and the whole of a short text file or
   script) and gives a verdict and a written report. Code limits what it can say: evidence in the
   file sets a lowest verdict, and `clean` is allowed only for a file that was checked in full.
+  **PDF and Office files are never called `clean`**; the most they get is `unknown`, with no red
+  flag found.
   For suspicious or malicious verdicts it also offers YARA, Sigma and SIEM query rules, built by
   code from the indicators. The model writes no rule logic.
 

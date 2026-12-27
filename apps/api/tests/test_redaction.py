@@ -145,6 +145,11 @@ _TWO = r"http://evil-c2.example.net\@login.example.com/"
     (r"ftp://evil.example.net\@login.example.com", r"ftp://evil.example.net\@login.example.com"),
     (r"http://\evil.example.net\@login.example.com/",
      r"http://evil.example.net\@login.example.com/"),
+    # Nothing is left of the plain reading's host.
+    (r"http://evil.example.net\@\login.example.com/",
+     r"http://evil.example.net\@\login.example.com/"),
+    (r"http://evil.example.net\@/login.example.com/",
+     r"http://evil.example.net\@/login.example.com/"),
 ])
 def test_both_hosts_of_a_backslash_address_are_kept(url, expected):
     assert strip_url(url) == expected
@@ -209,3 +214,18 @@ def test_a_masked_local_part_is_text_the_model_did_not_see(
     report = TestClient(app).post("/v1/analyze", files={"file": ("n.txt", body)}).json()
     assert report["coverage"]["complete"] is complete
     assert (report["verdict"]["label"] == "clean") is complete
+
+
+def test_every_external_link_that_was_read_is_in_the_prompt(installed_client):  # noqa: F811
+    client = installed_client([_CLEAN] * 3)
+    links = "".join(
+        f'<Relationship Id="r{i}" TargetMode="External" Type="x/hyperlink" '
+        f'Target="ftp://h{i}.example.com/f"/>'
+        for i in range(20)
+    )
+    data = package({
+        "word/document.xml": f'<w:document xmlns:w="{W}"/>',
+        "word/_rels/document.xml.rels": f"<Relationships>{links}</Relationships>",
+    })
+    TestClient(app).post("/v1/analyze", files={"file": ("a.docx", data)})
+    assert "h19.example.com" in client.messages.calls[0]["messages"][0]["content"]
