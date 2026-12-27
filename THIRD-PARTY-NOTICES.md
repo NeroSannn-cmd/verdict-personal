@@ -33,10 +33,9 @@ License 1.1: [geist-font-OFL-1.1.txt](third_party_licenses/geist-font-OFL-1.1.tx
 - The list of top-level domains in `enrichment/_tlds.py` is a snapshot of the
   IANA list.
 
-## Not covered by any licence here
+## Not included
 
-`apps/api/src/verdict_api/analyzers/_authenticode_roots.pem` holds Microsoft's
-root certificates, generated from the
-[mscerts](https://github.com/ralphje/mscerts) package. That package states that
-the certificate bundle is Microsoft's proprietary material and that it grants no
-right to redistribute it.
+Signature trust is checked against Microsoft's root certificate list, taken from
+the [mscerts](https://github.com/ralphje/mscerts) package. That package grants no
+right to redistribute the list, so it is not in this repository. Each user
+fetches their own copy with `scripts/security/refresh_authenticode_roots.py`.

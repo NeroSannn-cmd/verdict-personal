@@ -20,6 +20,16 @@ The first run installs the dependencies pinned in `uv.lock` and `pnpm-lock.yaml`
 registries, so it needs a network. Every run then builds the web app, starts the API and the web
 app on `127.0.0.1`, and prints the address (http://127.0.0.1:3000). Ctrl+C stops both.
 
+To have Windows signatures checked against Microsoft's trusted roots, fetch the root list once.
+It is not shipped here because it may not be redistributed:
+
+```
+uv run scripts/security/refresh_authenticode_roots.py
+```
+
+Without it the app still runs and still verifies signatures, but no file counts as signed by a
+trusted root, and the report of a signed file says the list is missing.
+
 If a port is taken: `uv run scripts/run.py --api-port 8081 --web-port 3001`.
 
 ## What it does

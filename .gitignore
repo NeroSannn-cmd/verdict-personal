@@ -3,8 +3,6 @@
 .env.*
 !.env.example
 *.pem
-# Public CA roots only (no private keys), sha256-pinned by analyzers/cert_chain.py
-!apps/api/src/verdict_api/analyzers/_authenticode_roots.pem
 
 # Never in this repo
 private/

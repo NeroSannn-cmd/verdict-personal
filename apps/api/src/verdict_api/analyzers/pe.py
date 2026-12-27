@@ -350,6 +350,11 @@ def analyze(data: bytes) -> tuple[PeInfo | None, list[str]]:
             ver = authenticode.verify(pe, data)
             info.signature_verified = ver.verified
             info.signature_status = ver.status
+            if ver.chain_status == "roots-unavailable":
+                # Say why, or "none" reads as "signed by an unknown root".
+                errors.append(
+                    "pe.verify: trusted root list not installed, signer chain not checked"
+                )
             # publisher_trusted / publisher_name come ONLY from a VERIFIED leaf
             # thumbprint that is on the curated allowlist — never from the
             # forgeable ``signer`` claim. Gate strictly on ver.verified first so

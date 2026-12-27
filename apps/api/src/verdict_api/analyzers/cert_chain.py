@@ -74,11 +74,11 @@ from typing import Any
 
 logger = logging.getLogger("verdict.analyzers.cert_chain")
 
-# Vendored Microsoft Authenticode root bundle. Sourced byte-identical from the
-# `mscerts` package (cacert.pem). Regenerate with
-# scripts/security/refresh_authenticode_roots.py — that script re-pins the
-# sha256 below. The pin makes a tampered/truncated bundle fail closed (and a
-# unit test asserts it independently).
+# Microsoft Authenticode root list, byte-identical to cacert.pem in the `mscerts`
+# package. It may not be redistributed, so it is not in the repository: each
+# user fetches it with scripts/security/refresh_authenticode_roots.py. The pin
+# below makes a tampered or truncated file fail closed; without the file no
+# chain is trusted.
 _ROOTS_PEM = os.path.join(os.path.dirname(__file__), "_authenticode_roots.pem")
 _ROOTS_SHA256 = "da30fb36244bc5163bcf2be26343d2ac1a268a568058001a97c965c512f03a17"
 
