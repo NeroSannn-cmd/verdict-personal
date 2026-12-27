@@ -65,8 +65,11 @@ function peGroup({ pe }: Findable): FindingGroup[] {
 function officeGroup({ ole, errors }: Findable): FindingGroup[] {
   if (!ole) return [];
   const count = ole.macro_count ?? 0;
-  const macros = ole.has_macros
-    ? `${count} module${count === 1 ? "" : "s"}`
+  const modules = `${count} module${count === 1 ? "" : "s"}`;
+  const macros = ole.has_xlm
+    ? `Excel 4.0 (XLM), formulas not analysed${count > 0 ? `; VBA ${modules}` : ""}`
+    : ole.has_macros
+    ? modules
     : ole.encrypted || errors.some((e) => MACROS_UNCHECKED.some((p) => e.startsWith(p)))
       ? "not checked; see the analysis warnings"
       : "none found";

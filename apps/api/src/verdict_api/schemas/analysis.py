@@ -178,6 +178,8 @@ class OleInfo(BaseModel):
     external_loading: list[str] = Field(default_factory=list)
     # Password-protected: the contents, macros included, were not checked.
     encrypted: bool = False
+    # Excel 4.0 macro sheets. Their formulas are not analysed.
+    has_xlm: bool = False
 
 
 class PdfInfo(BaseModel):

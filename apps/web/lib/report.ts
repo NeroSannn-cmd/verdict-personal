@@ -84,6 +84,7 @@ export interface OleInfo {
   suspicious_patterns?: string[];
   external_relationships?: string[];
   encrypted?: boolean;
+  has_xlm?: boolean;
 }
 
 export interface PdfInfo {

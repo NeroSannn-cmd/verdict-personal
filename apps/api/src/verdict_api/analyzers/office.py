@@ -115,9 +115,17 @@ _RELS_FILENAME_RE = re.compile(r"\.rels$", re.IGNORECASE)
 # any order and use either quote. "<" cannot appear inside a tag, which keeps
 # the match linear on unterminated input. The repeats are possessive: a
 # backtracking one remembers every step, over 2 GB for an 8 MiB tag.
-_REL_TAG_RE = re.compile(
-    r"""<(?:[\w.-]++:)?Relationship(?=[\s/>])((?:"[^"<]*+"|'[^'<]*+'|[^"'<>]++)*+)>"""
-)
+def _tag_re(name: str) -> re.Pattern[str]:
+    """A whole opening tag with this name, under any namespace prefix."""
+    attributes = r"""((?:"[^"<]*+"|'[^'<]*+'|[^"'<>]++)*+)"""
+    return re.compile(rf"<(?:[\w.-]++:)?{name}(?=[\s/>]){attributes}>")
+
+
+_REL_TAG_RE = _tag_re("Relationship")
+# A workbook's defined names, where Auto_Open is declared.
+_DEFINED_NAME_RE = _tag_re("definedName")
+_XLM_REL_KINDS = frozenset({"xlmacrosheet", "xlintlmacrosheet"})
+_XLM_PART_PREFIX = "xl/macrosheets/"
 # An attribute name starts where a run of name characters starts. Without the
 # look-behind every position in a long run is tried, which is quadratic.
 _REL_ATTR_RE = re.compile(r"""(?<![\w:.-])([\w:.-]++)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
@@ -167,15 +175,18 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
 
     errors: list[str] = []
     info = OleInfo()
+    xlm_triggers: set[str] = set()
 
     with _olevba_limits.limits() as budget:
         parsed = _scan(data, info, errors)
+        if info.has_xlm:  # set here only by a ZIP-based document
+            xlm_triggers |= _defined_triggers(data, errors)
     errors.extend(
         f"office: resource limit, {note}; the macro scan is incomplete"
         for note in sorted(budget.notes)
     )
     if data.startswith(_OLE_MAGIC):
-        ole_checks.inspect(data, info, errors)
+        ole_checks.inspect(data, info, errors, xlm_triggers)
     if info.encrypted:
         errors.append(
             "office: the file is password-encrypted; its contents and any macros "
@@ -188,7 +199,15 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
         and not any(e.startswith(_MACRO_ERRORS) for e in errors)
     ):
         errors.append("office: a VBA project is present but no macro could be read")
-    if not parsed and not info.external_relationships and not info.encrypted:
+    # After the VBA check above, which must not count these as macros it can read.
+    if info.has_xlm:
+        info.has_macros = True
+        info.autoexec_triggers = sorted(xlm_triggers.union(info.autoexec_triggers))
+        errors.append(
+            "office: Excel 4.0 (XLM) macros found; their formulas were not analysed"
+        )
+    found = info.external_relationships or info.encrypted or info.has_xlm
+    if not parsed and not found:
         return None, errors
     return info, errors
 
@@ -213,9 +232,11 @@ def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:
     # Even if olevba below explodes, we want this signal.
     if data[:2] == b"PK":
         try:
+            xlm: list[str] = []
             info.external_relationships = _extract_external_relationships(
-                data, errors, info.external_loading
+                data, errors, info.external_loading, xlm
             )
+            info.has_xlm = bool(xlm)
         except Exception as e:  # noqa: BLE001
             errors.append(f"office.rels: {e.__class__.__name__}")
 
@@ -361,13 +382,18 @@ def _decode_xml(raw: bytes) -> str:
     return raw.decode(encoding, errors="replace")
 
 
-def _external_targets(raw: bytes) -> Iterator[tuple[str, bool]]:
+def _external_targets(
+    raw: bytes, xlm: list[str] | None = None
+) -> Iterator[tuple[str, bool]]:
     """``(target, loads)`` for each external relationship in one ``.rels`` part
     that points at the network (web or file share).
 
     ``loads`` is True for every relationship type but a hyperlink, which is only
     followed when the reader clicks it. An attached template, an OLE object, a
     frame or a linked picture is fetched by Office itself.
+
+    A relationship to an Excel 4.0 macro sheet, which is internal, is noted in
+    ``xlm``.
     """
     for tag in _REL_TAG_RE.finditer(_decode_xml(raw)):
         target = mode = kind = ""
@@ -382,6 +408,8 @@ def _external_targets(raw: bytes) -> Iterator[tuple[str, bool]]:
                 kind = value.strip().rpartition("/")[2].lower()
             else:
                 mode = value.lower()
+        if xlm is not None and not xlm and kind in _XLM_REL_KINDS:
+            xlm.append(kind)
         if mode != "external":
             continue
         start = target[:64].replace("\\", "/").lower()
@@ -398,8 +426,42 @@ def _external_urls(raw: bytes) -> list[str]:
     return [target for target, _ in _external_targets(raw)]
 
 
+def _defined_triggers(zip_bytes: bytes, errors: list[str]) -> set[str]:
+    """The names a ZIP-based workbook runs by itself. ``.xlsb`` keeps them in a
+    binary part, which is not read."""
+    triggers: set[str] = set()
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+            for zinfo in zf.infolist()[:_MAX_ZIP_ENTRIES]:
+                if not zinfo.filename.lower().endswith("workbook.xml"):
+                    continue
+                limit = min(_MAX_RELS_ENTRY_BYTES, _MAX_RELS_TOTAL_BYTES - total)
+                with zf.open(zinfo) as fh:
+                    raw = fh.read(limit + 1)
+                if len(raw) > limit:
+                    errors.append("office: the workbook part is too large; names were cut")
+                    raw = raw[:limit]
+                total += len(raw)
+                for tag in _DEFINED_NAME_RE.finditer(_decode_xml(raw)):
+                    for attr in _REL_ATTR_RE.finditer(tag.group(1)):
+                        if attr.group(1) != "name":
+                            continue
+                        value = html.unescape(attr.group(2) or attr.group(3) or "")
+                        if trigger := ole_checks.auto_trigger(value):
+                            triggers.add(trigger)
+    except _olevba_limits.LimitReached:
+        errors.append("office: resource limit; the workbook names were not all read")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"office: the workbook names could not be read ({e.__class__.__name__})")
+    return triggers
+
+
 def _extract_external_relationships(
-    zip_bytes: bytes, errors: list[str], loading: list[str] | None = None
+    zip_bytes: bytes,
+    errors: list[str],
+    loading: list[str] | None = None,
+    xlm: list[str] | None = None,
 ) -> list[str]:
     """Walk the .rels files inside an OOXML zip and return external URLs.
 
@@ -421,6 +483,8 @@ def _extract_external_relationships(
             if len(entries) > _MAX_ZIP_ENTRIES:
                 errors.append(f"office.rels: only the first {_MAX_ZIP_ENTRIES} parts were scanned")
             for zinfo in entries[:_MAX_ZIP_ENTRIES]:
+                if xlm == [] and zinfo.filename.lower().startswith(_XLM_PART_PREFIX):
+                    xlm.append("part")
                 if not _RELS_FILENAME_RE.search(zinfo.filename):
                     continue
                 limit = min(_MAX_RELS_ENTRY_BYTES, _MAX_RELS_TOTAL_BYTES - total)
@@ -439,7 +503,7 @@ def _extract_external_relationships(
                     errors.append("office.rels: oversized part; only its start was scanned")
                     raw = raw[:limit]
                 total += len(raw)
-                for url, can_load in _external_targets(raw):
+                for url, can_load in _external_targets(raw, xlm):
                     if len(url) > _MAX_TARGET_LEN:
                         url = url[:_MAX_TARGET_LEN]
                         note = "office.rels: a long external target was cut"

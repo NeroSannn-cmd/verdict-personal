@@ -79,7 +79,7 @@ def test_a_plain_office_file_has_no_errors(data):
 def test_a_workbook_not_read_to_its_end_is_reported(records, read):
     stream = _record(0x0809, bytes(16)) + b"".join(records)
     errors: list[str] = []
-    office.ole_checks._read_workbook(stream, office.OleInfo(), errors)
+    office.ole_checks._read_workbook(stream, office.OleInfo(), errors, set())
     assert (errors == []) is read
 
 
@@ -88,7 +88,7 @@ def test_the_record_walk_is_bounded(monkeypatch, extra, cut):
     monkeypatch.setattr(office.ole_checks, "_MAX_RECORDS", 10)
     stream = _record(0x0809) + _record(0x0100) * (8 + extra) + _record(0x000A)
     errors: list[str] = []
-    office.ole_checks._read_workbook(stream, office.OleInfo(), errors)
+    office.ole_checks._read_workbook(stream, office.OleInfo(), errors, set())
     assert bool(errors) is cut
 
 

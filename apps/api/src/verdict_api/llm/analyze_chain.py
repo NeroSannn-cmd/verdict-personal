@@ -622,8 +622,8 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
 # The errors that leave nothing of the file unread: a list in the report was
 # capped, a signature was not checked (which grants no trust), exports (not
 # used as evidence) did not parse, or YARA is not installed. Every other error
-# means evidence may be missing, so its absence
-# means nothing. A new error is therefore counted until it is listed here.
+# means evidence may be missing, so its absence means nothing. A new error is
+# therefore counted until it is listed here.
 _NOTHING_UNREAD = (
     "strings: list cut", "office.rels: more than", "office.rels: a long external target",
     "pdf.page_count_capped", "pe.exports:", "pe.signed:", "pe.verify:", "yara: import failed",
@@ -1213,7 +1213,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
             f"has_macros={ole.has_macros} macro_count={ole.macro_count} "
             f"autoexec_triggers={ole.autoexec_triggers[:10]} "
             f"suspicious_patterns={ole.suspicious_patterns[:10]} "
-            f"encrypted={ole.encrypted} "
+            f"encrypted={ole.encrypted} xlm_macros={ole.has_xlm} "
             f"loading_external_relationships={ole.external_loading[:5]} "
             f"external_relationships={ole.external_relationships[:5]}"
         )

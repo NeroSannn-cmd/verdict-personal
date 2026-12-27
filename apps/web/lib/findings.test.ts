@@ -65,6 +65,13 @@ test("an encrypted or partly read Office file is not said to have no macros", ()
   assert.match(text(links), /Macros: none found/);
 });
 
+test("Excel 4.0 macros are named, with or without VBA beside them", () => {
+  const ole = { has_macros: true, has_xlm: true, macro_count: 0 };
+  assert.match(text({ errors: [], ole }), /Macros: Excel 4\.0 \(XLM\), formulas not analysed/);
+  assert.doesNotMatch(text({ errors: [], ole }), /VBA/);
+  assert.match(text({ errors: [], ole: { ...ole, macro_count: 1 } }), /; VBA 1 module/);
+});
+
 test("an unread Office file is not said to have no macros", () => {
   assert.match(text({ errors: [], ole: { has_macros: false } }), /Macros: none found/);
   const unread = text({ errors: ["office: embedded macro parts too large; macro scan skipped"], ole: { has_macros: false } });
