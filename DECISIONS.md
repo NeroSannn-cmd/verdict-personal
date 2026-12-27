@@ -76,6 +76,8 @@
 | 2026-12-27 | Masking part of a URL in a text file makes it not `clean`; masking an email local part does not | Treat both as omissions, or neither | A URL can lose any text; a local part has no spaces or punctuation. Cost: a text with a query string reads `unknown` |
 | 2026-12-27 | The embedded-program exemption needs a ZIP, tar, ISO or non-Office OLE by shape | Any archive mark | A mark written into another file switched the floor off |
 | 2026-12-27 | A refused upload's body is read and dropped before the 503 | Reply at once | Behind the web proxy the reply was lost as a network error |
+| 2026-12-27 | A PDF dictionary whose `/S` is reached as an action is judged whatever else it holds (no `/O` exemption); a repeated or half-read dictionary means not read in full | Keep the attribute-object exemption; trust pypdf's first value | Either let the file choose what is skipped. pypdf only warns, so its warning is wrapped. Cost: a PDF with a sloppy repeated key reads `unknown` |
+| 2026-12-27 | Judge the catalog's actions, document scripts and page actions before walking every object | Raise the limits | Padding spent the limits and took the floor with it. Text cut at the 256 K limit now also means not read in full |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every

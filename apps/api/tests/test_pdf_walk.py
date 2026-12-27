@@ -224,3 +224,126 @@ def test_anything_else_is_not_inert(catalog):
 def test_document_level_script_runs_by_itself():
     info = _with(b"/Names<</JavaScript<</Names[(a)3 0 R]>>>>", o3=_JS)
     assert info.parsed_actions == ["auto-script"]
+
+
+_LAUNCH = b"/OpenAction<</S/Launch/F(calc.exe)>>"
+_SUBMIT = b"/OpenAction<</S/SubmitForm/F(http://files.example.com/x)>>"
+_TABLE = lambda o: table_pdf(dict(enumerate(o, 1)))  # noqa: E731
+_BUILDS = pytest.mark.parametrize("build", [objstm_pdf, _TABLE], ids=["object-stream", "table"])
+
+
+@pytest.mark.parametrize("action,fact", [
+    (b"<</S/SubmitForm/F(http://files.example.com/x)/O 1>>", "outward"),
+    (b"<</S/ImportData/F(http://files.example.com/x)/O 1>>", "outward"),
+    (b"<</S/Launch/F(calc.exe)/O 1>>", "launch"),
+    (b"<</S/Rendition/OP 0/O 1>>", None),
+], ids=["submit", "import", "launch", "rendition"])
+def test_an_action_with_an_owner_key_is_still_judged(action, fact):
+    info = _with(b"/OpenAction" + action)
+    assert info.not_inert
+    assert info.parsed_actions == ([fact] if fact else [])
+
+
+@pytest.mark.parametrize("catalog", [
+    b"/OpenAction<</S/GoTo/D[0/Fit]/O 1>>",
+    b"/X<</A<</O/Layout/Placement/Block>>>>",  # an attribute object has no /S
+], ids=["inert-with-owner", "attribute-object"])
+def test_an_owner_key_alone_is_nothing(catalog):
+    assert _with(catalog).not_inert == []
+
+
+@_BUILDS
+@pytest.mark.parametrize("catalog", [
+    b"/OpenAction<</S/GoTo/D[0/Fit]/S/SubmitForm/F(http://files.example.com/x)>>",
+    b"/OpenAction[0/Fit]/OpenAction<</S/Launch/F(calc.exe)>>",
+    b"/Lang(en)/Lang(en)",  # the same value twice is still a repeat
+], ids=["action-kind", "open-action", "harmless-repeat"])
+def test_a_repeated_key_means_not_read_in_full(build, catalog):
+    info, errors = pdf.analyze(build([CATALOG % catalog, PAGES]))
+    assert not info.walked
+    assert any("repeats a key" in e for e in errors)
+
+
+@_BUILDS
+def test_the_same_key_in_different_dictionaries_is_no_repeat(build):
+    catalog = b"/X<</Lang(en)/Y<</Lang(en)>>>>/Z<</Lang(en)>>"
+    info, errors = pdf.analyze(build([CATALOG % catalog, PAGES]))
+    assert errors == [] and info.walked
+
+
+def test_a_key_repeated_in_the_trailer_is_noticed():
+    data = table_pdf({1: CATALOG % b"", 2: PAGES})
+    data = data.replace(b"/Root 1 0 R", b"/Root 1 0 R/Root 1 0 R")
+    info, errors = pdf.analyze(data)
+    assert not info.walked and any("repeats a key" in e for e in errors)
+
+
+def test_what_was_read_past_a_repeated_key_still_counts():
+    info, _ = pdf.analyze(table_pdf({1: CATALOG % (_LAUNCH + b"/Lang(a)/Lang(b)"), 2: PAGES}))
+    assert info.parsed_actions == ["launch"]
+
+
+def test_a_dictionary_read_in_part_means_not_read_in_full():
+    info, errors = pdf.analyze(table_pdf({1: CATALOG % b"/X<</A 1 /B ?>>", 2: PAGES}))
+    assert not info.walked
+    assert any("could not be read whole" in e for e in errors)
+
+
+def _padded(catalog: bytes, where: str) -> bytes:
+    objects = {1: CATALOG % catalog, 2: PAGES}
+    if where == "objects":
+        objects.update({n: b"0" for n in range(3, 40)})
+        return table_pdf(objects)
+    if where == "catalog":
+        objects[1] = CATALOG % (catalog + b"/Zz[" + b"0 " * 100 + b"]")
+        return table_pdf(objects)
+    objects[3] = b"[" + b"0 " * 100 + b"]"
+    return table_pdf(objects).replace(b"/Root 1 0 R>>", b"/Root 1 0 R/Info 3 0 R>>")
+
+
+@pytest.mark.parametrize("where", ["objects", "catalog", "info"])
+@pytest.mark.parametrize("catalog,facts", [
+    (_LAUNCH, ["launch"]),
+    (_SUBMIT, ["outward"]),
+    (b"/AA<</WC<</S/Launch/F(calc.exe)>>>>", ["launch"]),
+    (b"/Names<</JavaScript<</Kids[<</Names[(a)<</S/JavaScript/JS(x)>>]>>]>>>>", ["auto-script"]),
+], ids=["open-launch", "open-submit", "additional", "document-script"])
+def test_padding_cannot_spend_the_limits_before_the_actions(monkeypatch, where, catalog, facts):
+    monkeypatch.setattr(pdf, "_MAX_OBJECTS", 30)
+    monkeypatch.setattr(pdf, "_MAX_NODES", 60)
+    info, errors = pdf.analyze(_padded(catalog, where))
+    assert not info.walked and any("too many" in e for e in errors)
+    assert info.parsed_actions == facts
+
+
+@pytest.mark.parametrize("annotation", [
+    b"<</Subtype/Link/A<</S/Launch/F(calc.exe)>>>>",
+    b"<</Subtype/Link/AA<</E<</S/Launch/F(calc.exe)>>>>>>",
+], ids=["action", "additional"])
+def test_page_actions_are_judged_before_the_rest(monkeypatch, annotation):
+    monkeypatch.setattr(pdf, "_MAX_NODES", 20)
+    objects = {
+        1: CATALOG % b"", 2: b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        3: b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Annots[4 0 R]>>", 4: annotation,
+        5: b"[" + b"0 " * 100 + b"]",
+    }
+    info, errors = pdf.analyze(table_pdf(objects))
+    assert not info.walked
+    assert info.parsed_actions == ["launch"]
+
+
+@pytest.mark.parametrize("limit,walked", [(2, True), (1, False)], ids=["at", "over"])
+def test_the_object_limit(monkeypatch, limit, walked):
+    monkeypatch.setattr(pdf, "_MAX_OBJECTS", limit)
+    info, _ = pdf.analyze(table_pdf({1: CATALOG % b"", 2: PAGES}))
+    assert info.walked is walked
+
+
+@pytest.mark.parametrize("length,walked", [(40, True), (41, False)], ids=["at", "over"])
+def test_text_past_the_limit_is_not_passed_over_quietly(monkeypatch, length, walked):
+    monkeypatch.setattr(pdf, "_MAX_TEXT", 40)
+    address = b"http://" + b"a" * (length - 7)
+    info, errors = pdf.analyze(table_pdf({
+        1: CATALOG % b"", 2: PAGES, 3: b"<</S/URI/URI(%s)>>" % address,
+    }))
+    assert info.walked is walked

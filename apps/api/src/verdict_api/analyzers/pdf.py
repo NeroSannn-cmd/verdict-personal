@@ -23,6 +23,10 @@ Where the facts come from:
   in full. What was parsed still counts.
 - Actions and annotations are checked against the few kinds that only move
   around the document or wait for a click. Any other kind is ``not_inert``.
+  What runs by itself and what the pages hold is judged first, so padding cannot
+  spend the limits before it is read.
+- pypdf keeps only the first of two entries with one key, and part of a damaged
+  dictionary, and only warns. Either means the file was not read in full.
 - Only if the walk fails do the raw bytes set flags. After a sound walk the raw
   search only notes long names, escaped or not, that the walk did not meet
   (``unconfirmed_keywords``). Short names such as ``/JS`` turn up by chance in
@@ -45,7 +49,9 @@ from __future__ import annotations
 import io
 import logging
 import re
+import threading
 import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from verdict_api.schemas.analysis import PdfInfo
@@ -133,6 +139,34 @@ class _OutOfTime(BaseException):
     """Not an ``Exception``: pypdf catches those and carries on."""
 
 
+# What pypdf left out of a dictionary, per thread. It warns and carries on.
+_lost = threading.local()
+_LOSS_MESSAGES = {
+    "Multiple definitions": "a dictionary repeats a key, so not every value was read",
+    "%(exception)": "a dictionary could not be read whole",
+}
+
+
+def _watch_dictionaries() -> None:
+    """Note the warnings pypdf gives when it drops part of a dictionary."""
+    from pypdf.generic import _data_structures  # type: ignore[import-untyped]
+
+    warn = _data_structures.logger_warning
+    if getattr(warn, "_verdict_watch", False):
+        return
+
+    def watch(message: str, *, source: str, **values: Any) -> None:
+        found = getattr(_lost, "found", None)
+        if found is not None:
+            found.update(
+                why for start, why in _LOSS_MESSAGES.items() if message.startswith(start)
+            )
+        warn(message, source=source, **values)
+
+    watch._verdict_watch = True  # type: ignore[attr-defined]
+    _data_structures.logger_warning = watch
+
+
 def _bounded_reader(pypdf: Any, stream: io.BytesIO) -> Any:
     """A lenient reader that stops resolving objects after ``_MAX_WALK_SECONDS``."""
     deadline = time.monotonic() + _MAX_WALK_SECONDS
@@ -167,9 +201,12 @@ def _listed_objects(reader: Any) -> list[tuple[int, int]]:
 class _Actions:
     """What the actions, annotations and file references of a document do."""
 
-    def __init__(self, generic: Any, resolve: Any) -> None:
+    def __init__(
+        self, generic: Any, resolve: Any, record: Callable[[dict], None]
+    ) -> None:
         self.generic = generic
         self.resolve = resolve
+        self.record = record  # keeps what a judged action names and holds
         self.not_inert: set[str] = set()
         self.outward = False  # something is fetched or sent without a click
         self.document_script = False
@@ -215,9 +252,10 @@ class _Actions:
                 # A destination names a page; a /Next list holds actions.
                 pending += [e for e in item if isinstance(self.resolve(e), dict)]
                 continue
-            # An attribute object (/O) and a page are not actions.
-            if not isinstance(item, dict) or "/S" not in item or "/O" in item:
+            # Whatever else it holds: a key chosen by the file exempts nothing.
+            if not isinstance(item, dict) or "/S" not in item:
                 continue
+            self.record(item)
             if "/Next" in item:
                 pending.append(item.raw_get("/Next"))
             kind = str(item["/S"])
@@ -243,8 +281,6 @@ def _walk(
     it can, if any object could not be read."""
     generic = pypdf.generic
     listed = _listed_objects(reader)
-    if len(listed) > _MAX_OBJECTS:
-        raise _Unread("too many objects")
     in_tables = set(listed)
     problems: list[str] = []
     cache: dict[tuple[int, int], Any] = {}
@@ -299,12 +335,92 @@ def _walk(
             value = value.get_data()
         if isinstance(value, bytes):
             value = value[:_MAX_TEXT].decode("latin-1")
-        if isinstance(value, str) and kept < _MAX_TEXT:
+        if not isinstance(value, str) or value in held:
+            return
+        held.add(value)
+        if len(value) > _MAX_TEXT - kept:
+            problems.append("not every script and address was kept")
+        if kept < _MAX_TEXT:
             texts.append(value[: _MAX_TEXT - kept])
             kept += len(texts[-1])
 
-    actions = _Actions(generic, resolve)
+    def record(item: dict) -> None:
+        """The names of one dictionary, and any script or address it holds."""
+        for key, value in item.items():
+            name = str(key)
+            names.add(name)
+            if isinstance(value, generic.NameObject):
+                names.add(str(value))
+            elif name in ("/JS", "/URI"):
+                try:
+                    keep(value)
+                except _Unread:
+                    raise
+                except Exception as e:  # noqa: BLE001 - this value only
+                    problems.append(f"a script could not be read ({e.__class__.__name__})")
+        if "/S" in item:
+            names.add(str(item["/S"]))
+
+    def entry(item: dict, key: str) -> Any:
+        return resolve(item.raw_get(key)) if key in item else None
+
+    def tree(root: Any) -> Iterator[dict]:
+        """The nodes of a page tree or a name tree."""
+        nonlocal nodes
+        pending, met = [root], set()
+        while pending:
+            node = resolve(pending.pop())
+            if not isinstance(node, dict) or id(node) in met:
+                continue
+            met.add(id(node))
+            nodes += 1
+            if nodes > _MAX_NODES:
+                raise _Unread("too many entries")
+            yield node
+            kids = entry(node, "/Kids")
+            if isinstance(kids, list):
+                pending.extend(reversed(kids))
+
+    def visit(item: dict) -> None:
+        actions.look(item)
+        record(item)
+
+    def first() -> None:
+        """What runs by itself and what the pages hold, ahead of everything that
+        could be padded to spend the limits."""
+        catalog = entry(reader.trailer, "/Root")
+        if not isinstance(catalog, dict):
+            return
+        visit(catalog)
+        lists = entry(catalog, "/Names")
+        if isinstance(lists, dict):
+            visit(lists)
+            for node in tree(lists.raw_get("/JavaScript") if "/JavaScript" in lists else None):
+                record(node)
+                pairs = entry(node, "/Names")
+                if isinstance(pairs, list):
+                    for script in pairs[1::2]:
+                        actions.action(script, auto=True)
+        for page in tree(catalog.raw_get("/Pages") if "/Pages" in catalog else None):
+            visit(page)
+            annotations = entry(page, "/Annots")
+            if isinstance(annotations, list):
+                for reference in annotations:
+                    annotation = resolve(reference)
+                    if isinstance(annotation, dict):
+                        visit(annotation)
+
+    held: set[str] = set()
+    actions = _Actions(generic, resolve, record)
     found_actions.append(actions)
+    try:
+        first()
+    except _Unread:
+        raise
+    except Exception as e:  # noqa: BLE001 - the walk below still runs
+        problems.append(f"the document catalog could not be read ({e.__class__.__name__})")
+    if len(listed) > _MAX_OBJECTS:
+        raise _Unread("too many objects")
     references = [generic.IndirectObject(n, g, reader) for n, g in listed]
     stack: list[Any] = [*references, reader.trailer]
     walked: set[tuple[int, int]] = set()
@@ -320,22 +436,13 @@ def _walk(
         if nodes > _MAX_NODES:
             raise _Unread("too many entries")
         if isinstance(item, dict):
-            actions.look(item)
-            for key, value in item.items():
-                name = str(key)
-                names.add(name)
-                if name in ("/JS", "/URI") and not isinstance(value, generic.NameObject):
-                    try:
-                        keep(value)
-                    except _Unread:
-                        raise
-                    except Exception as e:  # noqa: BLE001 - this value only
-                        problems.append(f"a script could not be read ({e.__class__.__name__})")
-                stack.append(value)
+            visit(item)
+            stack.extend(value for _key, value in item.items())
         elif isinstance(item, list):
             stack.extend(item)
         elif isinstance(item, generic.NameObject):
             names.add(str(item))
+    problems.extend(sorted(getattr(_lost, "found", ())))
     if problems:
         raise _Unread(problems[0])
 
@@ -412,7 +519,9 @@ def analyze(data: bytes, texts: list[str] | None = None) -> tuple[PdfInfo | None
         errors.append(f"pdf: pypdf import failed: {e.__class__.__name__}")
         return info, errors
 
+    _lost.found = set()
     try:
+        _watch_dictionaries()
         # strict=False — accept malformed-but-readable PDFs (the common case
         # for malware samples that intentionally violate the spec to evade
         # naive parsers).
