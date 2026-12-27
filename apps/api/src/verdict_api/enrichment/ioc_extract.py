@@ -25,6 +25,7 @@ from verdict_api.enrichment._os_artifacts import (
 )
 from verdict_api.enrichment._tlds import IANA_TLDS
 from verdict_api.enrichment.outbound import url_secrets
+from verdict_api.enrichment.redact import strip_urls
 from verdict_api.schemas.analysis import IocBundle, OleInfo, PdfInfo, PeInfo, StringHit
 
 logger = logging.getLogger("verdict.enrichment.ioc_extract")
@@ -340,6 +341,76 @@ def _domain_candidates(blob: str) -> set[str]:
     return found
 
 
+def _domains(blob: str) -> set[str]:
+    """The domains in ``blob``, noise left out."""
+    raw_domains = _domain_candidates(blob)
+    # OS-artifact discriminator: recover versioned `.so` bases (`libc.so.6`
+    # → `libc.so`) once for the whole blob, then drop shared-library /
+    # known-loader shapes that collide with real ccTLDs (`.so` Somalia,
+    # `.ko`, etc.). See enrichment._os_artifacts for the full rationale —
+    # this only ever REMOVES a false-positive "domain", never a real one.
+    lib_bases = shared_library_bases(blob)
+    cleaned: set[str] = set()
+    for d in raw_domains:
+        if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE or d in _NAMESPACE_HOSTS:
+            continue
+        # Unambiguous shared library / kernel module shape (`libc.so`,
+        # `foo.dylib`, `nf_tables.ko`), a base seen versioned elsewhere in
+        # the blob (`libc.so` when `libc.so.6` appears), or a known
+        # non-`lib` loader (`ld-linux-x86-64.so`) — not a network domain.
+        if (
+            is_shared_library(d)
+            or d in lib_bases
+            or d in DOMAIN_SHAPED_OS_ARTIFACTS
+        ):
+            continue
+        # Peel rightmost file-extension labels: `simbox.log` → drop,
+        # `payload-evil.example.com.exe` → `payload-evil.example.com`.
+        # Preserves smuggled-domain-in-filename indicators while killing
+        # plain `name.ext` false positives.
+        parts = d.split(".")
+        while len(parts) >= 2 and parts[-1] in _DOMAIN_FILE_EXTENSIONS:
+            parts.pop()
+        if len(parts) < 2:
+            continue
+        # The rightmost label MUST be a real IANA-registered TLD. This is
+        # the principled definition of a "domain" IOC and the single most
+        # important false-positive filter: ZIP/Office part names
+        # (`presentation.xml.rels`, `slide1.xmlpk` — the `pk` is the
+        # PK\x03\x04 ZIP local-file-header signature glued onto the member
+        # name by the strings extractor), file fragments
+        # (`printersettings1.bin`), and random dotted tokens (`7if.qj`) all
+        # have a non-TLD rightmost label, so they are dropped here instead
+        # of being mislabelled as domains. See enrichment._tlds for the
+        # snapshot + maintenance contract. A stale snapshot can only cause a
+        # rare false-negative (a brand-new gTLD), never a false-positive.
+        if parts[-1] not in IANA_TLDS:
+            continue
+        stripped = ".".join(parts)
+        if stripped in _DOMAIN_NOISE:
+            continue
+        # 2026-05-21 layer-1: drop single-char-first-label domains on
+        # obscure TLDs (`yz.fa`, `q.no`). See _is_likely_noise_domain
+        # rationale block.
+        if _is_likely_noise_domain(stripped):
+            continue
+        cleaned.add(stripped)
+    return cleaned
+
+
+def _credential_only(blob: str, domains: list[str], hashes: list[str]) -> list[str]:
+    """Those of ``domains`` and ``hashes`` that are written only in the part of
+    an address that stripping removes."""
+    if not (domains or hashes) or "://" not in blob:
+        return []
+    rest = strip_urls(blob)
+    if rest == blob:
+        return []
+    visible = _domains(rest) if domains else set()
+    visible.update(h.lower() for h in _find(_RE_HASH, rest))
+    return [v for v in (*domains, *hashes) if v not in visible]
+
+
 def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle:
     """Run the regex set against a flat string blob and assemble an
     ``IocBundle``. Applies private/noise filters + per-category caps +
@@ -397,63 +468,10 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         hashes = []
 
     try:
-        raw_domains = _domain_candidates(blob)
-        # OS-artifact discriminator: recover versioned `.so` bases (`libc.so.6`
-        # → `libc.so`) once for the whole blob, then drop shared-library /
-        # known-loader shapes that collide with real ccTLDs (`.so` Somalia,
-        # `.ko`, etc.). See enrichment._os_artifacts for the full rationale —
-        # this only ever REMOVES a false-positive "domain", never a real one.
-        lib_bases = shared_library_bases(blob)
-        cleaned: set[str] = set()
-        for d in raw_domains:
-            if _RE_IPV4.fullmatch(d) or d in _DOMAIN_NOISE or d in _NAMESPACE_HOSTS:
-                continue
-            # Unambiguous shared library / kernel module shape (`libc.so`,
-            # `foo.dylib`, `nf_tables.ko`), a base seen versioned elsewhere in
-            # the blob (`libc.so` when `libc.so.6` appears), or a known
-            # non-`lib` loader (`ld-linux-x86-64.so`) — not a network domain.
-            if (
-                is_shared_library(d)
-                or d in lib_bases
-                or d in DOMAIN_SHAPED_OS_ARTIFACTS
-            ):
-                continue
-            # Peel rightmost file-extension labels: `simbox.log` → drop,
-            # `payload-evil.example.com.exe` → `payload-evil.example.com`.
-            # Preserves smuggled-domain-in-filename indicators while killing
-            # plain `name.ext` false positives.
-            parts = d.split(".")
-            while len(parts) >= 2 and parts[-1] in _DOMAIN_FILE_EXTENSIONS:
-                parts.pop()
-            if len(parts) < 2:
-                continue
-            # The rightmost label MUST be a real IANA-registered TLD. This is
-            # the principled definition of a "domain" IOC and the single most
-            # important false-positive filter: ZIP/Office part names
-            # (`presentation.xml.rels`, `slide1.xmlpk` — the `pk` is the
-            # PK\x03\x04 ZIP local-file-header signature glued onto the member
-            # name by the strings extractor), file fragments
-            # (`printersettings1.bin`), and random dotted tokens (`7if.qj`) all
-            # have a non-TLD rightmost label, so they are dropped here instead
-            # of being mislabelled as domains. See enrichment._tlds for the
-            # snapshot + maintenance contract. A stale snapshot can only cause a
-            # rare false-negative (a brand-new gTLD), never a false-positive.
-            if parts[-1] not in IANA_TLDS:
-                continue
-            stripped = ".".join(parts)
-            if stripped in _DOMAIN_NOISE:
-                continue
-            # 2026-05-21 layer-1: drop single-char-first-label domains on
-            # obscure TLDs (`yz.fa`, `q.no`). See _is_likely_noise_domain
-            # rationale block.
-            if _is_likely_noise_domain(stripped):
-                continue
-            cleaned.add(stripped)
-        domains = capped("domains", cleaned, _CAP_DOMAIN)
+        domains = capped("domains", _domains(blob), _CAP_DOMAIN)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.domain: %s", e.__class__.__name__)
         domains = []
-
     try:
         # "//user:password@host" is a URL's userinfo, not somebody's address.
         searched = _RE_USERINFO.sub("", blob)
@@ -470,6 +488,11 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         hashes=hashes,
         emails=emails,
     )
+    try:
+        bundle.keep_local(frozenset(_credential_only(blob, domains, hashes)))
+    except Exception as e:  # noqa: BLE001 — share none rather than guess
+        logger.debug("ioc_extract.credential_only: %s", e.__class__.__name__)
+        bundle.keep_local(frozenset((*domains, *hashes)))
     # Read from the text, not from ``urls``: that list is http(s) only, capped
     # and cut short.
     if hashes:

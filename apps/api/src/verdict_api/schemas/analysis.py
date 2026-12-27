@@ -226,6 +226,17 @@ class IocBundle(BaseModel):
     # are reported like the others and never sent. Not stored or returned.
     _held_hashes: frozenset[str] = PrivateAttr(default=frozenset())
 
+    # Domains and hashes found only in a part of an address that stripping
+    # removes. The report carries them as ``credential_only``.
+    _credential_only: frozenset[str] = PrivateAttr(default=frozenset())
+
+    @property
+    def credential_only(self) -> frozenset[str]:
+        return self._credential_only
+
+    def keep_local(self, values: frozenset[str]) -> None:
+        self._credential_only = values
+
     @property
     def held_hashes(self) -> frozenset[str]:
         return self._held_hashes
@@ -475,6 +486,9 @@ class AnalysisResult(BaseModel):
     # Cross-cutting extraction
     strings: list[StringHit] = Field(default_factory=list)
     iocs: IocBundle = Field(default_factory=IocBundle)
+    # Listed indicators that are written only inside a credential, query or
+    # fragment: left out of prompts and rules. None if not recorded.
+    credential_only: list[str] | None = None
     yara_hits: list[YaraHit] = Field(default_factory=list)
     coverage: Coverage = Field(default_factory=Coverage)
     # No feed is consulted in this build, so ``cti_hits`` stays empty and

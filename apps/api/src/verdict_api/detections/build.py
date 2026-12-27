@@ -36,7 +36,12 @@ from verdict_api.detections.reference_rules import (
     techniques_with_reference_rules,
 )
 from verdict_api.detections.validate import validate_sigma, validate_yara
-from verdict_api.enrichment.redact import REDACTED, secret_parts, strip_url, userinfo_of
+from verdict_api.enrichment.redact import (
+    REDACTED,
+    scrub_text,
+    shareable,
+    strip_url,
+)
 from verdict_api.schemas.analysis import AnalysisResult
 from verdict_api.schemas.detections import (
     DetectionPack,
@@ -430,7 +435,7 @@ def _left_out_note(count: int) -> str:
 
 
 def _name_part(result: AnalysisResult) -> str:
-    fn = (result.filename or "").strip()
+    fn = scrub_text((result.filename or "").strip())
     return fn if fn else result.sha256[:12]
 
 
@@ -743,14 +748,13 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
     iocs = result.iocs
     # A rule is shared and deployed, so it carries no credential, token or email
     # address: URLs lose userinfo, query and fragment.
-    secret = secret_parts(iocs.urls)
-    credentials = userinfo_of(iocs.urls)
+    shared_domains, shared_hashes = shareable(result)
     urls = _clean_list([u for u in map(strip_url, iocs.urls) if not u.endswith(REDACTED)])
-    domains = _clean_list([d for d in iocs.domains if d.lower() not in credentials])
+    domains = _clean_list(shared_domains)
     ipv4 = _clean_list(iocs.ipv4)
     ipv6 = _clean_list(iocs.ipv6)
     ips = ipv4 + ipv6
-    embedded_hashes = _clean_list([h for h in iocs.hashes if h.lower() not in secret])
+    embedded_hashes = _clean_list(shared_hashes)
 
     hash_buckets = _bucket_hashes(result.sha256, embedded_hashes)
     hashes_all = [h for bucket in hash_buckets.values() for h in bucket]

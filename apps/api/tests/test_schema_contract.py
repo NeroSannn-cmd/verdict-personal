@@ -232,6 +232,7 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     # Cross-cutting extraction.
     "strings": "list[StringHit]",
     "iocs": "IocBundle",
+    "credential_only": "list[str] | None",
     "yara_hits": "list[YaraHit]",
     "coverage": "Coverage",
     "cti_hits": "list[CtiHit]",

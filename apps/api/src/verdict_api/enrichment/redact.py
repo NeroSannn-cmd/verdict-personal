@@ -82,11 +82,27 @@ def secret_parts(urls: list[str]) -> str:
     return urllib.parse.unquote(" ".join(found)).lower()
 
 
+def shareable(result: AnalysisResult) -> tuple[list[str], list[str]]:
+    """The domains and hashes that are not part of a credential or token."""
+    iocs = result.iocs
+    if result.credential_only is not None:
+        held = set(result.credential_only)
+        return (
+            [d for d in iocs.domains if d not in held],
+            [h for h in iocs.hashes if h not in held],
+        )
+    # A stored report without the record: leave out whatever an address holds.
+    credentials, secret = userinfo_of(iocs.urls), secret_parts(iocs.urls)
+    return (
+        [d for d in iocs.domains if d.lower() not in credentials],
+        [h for h in iocs.hashes if h.lower() not in secret],
+    )
+
+
 def redacted_view(result: AnalysisResult) -> AnalysisResult:
     """A copy of ``result`` fit to build a prompt from."""
     iocs, ole = result.iocs, result.ole
-    secret = secret_parts(iocs.urls)
-    credentials = userinfo_of(iocs.urls)
+    domains, hashes = shareable(result)
 
     def each(values: list[str]) -> list[str]:
         return list(dict.fromkeys(scrub_text(v) for v in values))
@@ -96,8 +112,8 @@ def redacted_view(result: AnalysisResult) -> AnalysisResult:
         "iocs": iocs.model_copy(update={
             "urls": each(iocs.urls),
             "emails": each(iocs.emails),
-            "domains": [d for d in iocs.domains if d.lower() not in credentials],
-            "hashes": [h for h in iocs.hashes if h.lower() not in secret],
+            "domains": domains,
+            "hashes": hashes,
         }),
         "strings": [s.model_copy(update={"value": scrub_text(s.value)}) for s in result.strings],
         "ioc_reputation": [

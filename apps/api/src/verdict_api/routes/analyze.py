@@ -488,6 +488,7 @@ async def analyze(
         pdf=static["pdf"],
         strings=static["strings"],
         iocs=static["iocs"],
+        credential_only=sorted(static["iocs"].credential_only),
         yara_hits=static["yara_hits"],
         coverage=static["coverage"],
         ioc_descriptors=static["ioc_descriptors"],

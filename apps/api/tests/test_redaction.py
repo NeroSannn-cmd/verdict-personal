@@ -103,3 +103,30 @@ def test_a_pack_with_no_usable_indicator_still_compiles():
         assert "someone@" not in rule.content
         if rule.format == "yara":
             assert validate_yara(rule.content) is not False
+
+
+def test_a_domain_also_written_openly_is_kept(installed_client):  # noqa: F811
+    data = (
+        b"one http://c2.example.net/gate two http://c2.example.net@cdn.example.org/x "
+        b"three http://onlysecret.example.net@cdn.example.org/y\n"
+    )
+    installed_client([json.dumps({"label": "suspicious", "confidence": 0.8, "summary": "s"}),
+                      "n", "# r"])
+    response = TestClient(app).post("/v1/analyze", files={"file": ("a.txt", data)})
+    result = AnalysisResult.model_validate(response.json())
+    assert result.credential_only == ["onlysecret.example.net"]
+    rules = " ".join(r.content for r in build_detection_pack(result).rules)
+    assert "c2.example.net" in rules
+    assert "onlysecret" not in rules
+
+
+def test_an_address_in_the_file_name_reaches_no_rule(installed_client):  # noqa: F811
+    installed_client([json.dumps({"label": "suspicious", "confidence": 0.8, "summary": "s"}),
+                      "n", "# r"])
+    response = TestClient(app).post(
+        "/v1/analyze",
+        files={"file": ("zz9canaryperson@example.com.txt", b"see http://example.net/a\n")},
+    )
+    rules = build_detection_pack(AnalysisResult.model_validate(response.json())).rules
+    assert rules
+    assert not any("zz9canary" in r.model_dump_json() for r in rules)

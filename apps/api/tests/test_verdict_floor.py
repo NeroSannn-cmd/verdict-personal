@@ -162,3 +162,19 @@ async def test_a_floored_file_gets_a_detection_pack(installed_client):  # noqa: 
 
     result, verdict = await _verdict(installed_client, {"yara_hits": _yara("high")}, "clean")
     assert build_detection_pack(result.model_copy(update={"verdict": verdict})).rules
+
+
+@pytest.mark.parametrize("detected,confidence,errors,exempt", [
+    ("zip", "certain", [], True),
+    ("zip", "likely", [], False),
+    ("ole", "certain", ["office: this OLE file is not a Word, Excel or PowerPoint document"],
+     True),
+    ("unknown", "fallback", ["archive: this tar or ISO image was not unpacked"], True),
+    ("unknown", "fallback", ["archive: this compressed file was not unpacked"], False),
+    ("pdf", "certain", ["archive: this tar or ISO image was not unpacked"], False),
+    ("text", "likely", ["archive: this compressed file was not unpacked"], False),
+])
+def test_what_counts_as_a_container(detected, confidence, errors, exempt):
+    kind = FileType(detected=detected, magic_hex="", confidence=confidence)
+    result = _result().model_copy(update={"file_type": kind, "errors": errors})
+    assert chain_mod._is_container(result) is exempt

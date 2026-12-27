@@ -747,11 +747,16 @@ _RANK = {"unknown": 0, "clean": 0, "suspicious": 1, "likely_malicious": 2}
 
 
 def _is_container(result: AnalysisResult) -> bool:
-    """A ZIP, another archive, or an OLE file that is not an Office document."""
-    return result.file_type.detected == "zip" or any(
-        e.startswith("archive: ")
-        or "not a Word, Excel or PowerPoint document" in e
-        for e in result.errors
+    """A file whose whole shape is a container: a ZIP with a sound directory, a
+    tar or ISO image, or an OLE file that is not an Office document. A mark that
+    any other kind of file can carry does not count."""
+    detected = result.file_type.detected
+    if detected == "zip":
+        return result.file_type.confidence == "certain"
+    if detected == "ole":
+        return any("not a Word, Excel or PowerPoint document" in e for e in result.errors)
+    return detected == "unknown" and any(
+        e.startswith("archive: this tar or ISO image") for e in result.errors
     )
 
 
