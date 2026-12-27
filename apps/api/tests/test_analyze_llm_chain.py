@@ -639,9 +639,6 @@ def test_triage_malicious_with_signal_runs_all_three_steps(installed_client):
     assert verdict.label == "likely_malicious"
     assert verdict.report_markdown is not None
     assert "TL;DR" in verdict.report_markdown
-    assert verdict.model == chain_mod._HAIKU_MODEL or verdict.model.startswith(
-        "claude-sonnet"
-    )
     # Sonnet model is the prose-step model — confirm it ended on Sonnet.
     assert verdict.model == settings.report_model
     assert len(client.messages.calls) == 3
@@ -1619,3 +1616,18 @@ def test_decisive_signals_names_yara_and_cti(installed_client):
     assert verdict is not None
     assert "YARA: emotet_loader" in verdict.decisive_signals
     assert any("curated CTI indicator match" in s for s in verdict.decisive_signals)
+
+
+def test_report_options_only_for_current_models():
+    opts = chain_mod._report_options("claude-opus-5-6")
+    assert opts["output_config"] == {"effort": "low"}
+    assert opts["extra_body"] == {"fallbacks": "default"}
+    assert chain_mod._report_options("claude-haiku-4-5-20251001") == {}
+    assert chain_mod._report_options("claude-sonnet-4-5") == {}
+
+
+def test_narrative_headings_are_removed_but_text_kept():
+    text = "# IOC Enrichment Narrative\n\nThe address is #1 on a list.\n## More\nDone."
+    assert chain_mod._HEADING_LINE_RE.sub("", text).strip() == (
+        "The address is #1 on a list.\nDone."
+    )

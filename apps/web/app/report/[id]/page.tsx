@@ -17,7 +17,7 @@ export default async function ReportPage(
   }
 
   return (
-    <main className="page">
+    <main className="page page-wide">
       <AppHeader />
 
       <ReportLoader analysisId={id} />

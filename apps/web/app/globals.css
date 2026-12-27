@@ -143,6 +143,15 @@ em {
   gap: 4rem;
 }
 
+/* A report holds wide tables: use the screen, but keep prose readable. */
+.page-wide {
+  max-width: 1280px;
+}
+.page-wide .verdict-md,
+.page-wide .card > p {
+  max-width: 95ch;
+}
+
 .topbar {
   display: flex;
   align-items: center;

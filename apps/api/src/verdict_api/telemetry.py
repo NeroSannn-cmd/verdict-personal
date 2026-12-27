@@ -19,7 +19,9 @@ logger = logging.getLogger("verdict.telemetry")
 MODEL_PRICES_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     # Haiku 4.5 — triage + enrichment
     "claude-haiku-4-5-20251001": (0.80, 4.00),
-    # Sonnet 4.5 — long-form reports
+    # Opus 5.6 — long-form reports
+    "claude-opus-5-6": (4.00, 20.00),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-4-5": (3.00, 15.00),
     # Older snapshots kept for backwards compat / fallback testing
     "claude-3-5-sonnet-20241022": (3.00, 15.00),

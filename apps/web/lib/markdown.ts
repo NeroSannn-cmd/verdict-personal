@@ -119,7 +119,8 @@ const markdownStyles = `
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.85rem 1rem;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 0.85em 0;
 }
 .verdict-md pre code {

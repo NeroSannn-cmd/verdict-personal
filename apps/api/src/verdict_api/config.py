@@ -41,7 +41,7 @@ class Settings(BaseSettings):
 
     # Model verdict and report. Without a key the analysis is static only.
     anthropic_api_key: str | None = None
-    report_model: str = "claude-sonnet-4-5"
+    report_model: str = "claude-opus-5-6"
 
     # Read-only tool loop between triage and report. Off by default: it adds
     # model round-trips.

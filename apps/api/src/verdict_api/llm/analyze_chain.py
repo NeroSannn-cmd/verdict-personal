@@ -79,13 +79,13 @@ _HAIKU_ENRICH_MAX_TOKENS = 512
 # *actual* tokens emitted, not the cap — a tight report still costs little; the
 # cap only prevents a runaway. Watch for abrupt endings; if seen, the prompt
 # (not the cap) is overrunning and should be tightened.
-_SONNET_MAX_TOKENS = 1400
+_SONNET_MAX_TOKENS = 8000  # includes the thinking before the report
 
 # Triage must come back fast or skip. Sonnet correlation uses 40s; Haiku
 # triage is a 256-token classify, so 8s is plenty and bounds the worst-case
 # block on the 60s analyze rate-limit window.
 _HAIKU_TIMEOUT_SECS = 8.0
-_SONNET_TIMEOUT_SECS = 40.0
+_SONNET_TIMEOUT_SECS = 60.0
 
 # Module-level Anthropic client. Lazy-initialised on first call.
 _anthropic_client: Any = None
@@ -267,6 +267,10 @@ _TRIAGE_HARD_RULES = (
     "flag — community feeds carry false positives on legitimate signed "
     "installers (e.g. a noisy pulse on a vendor's real setup.exe), so they are "
     "advisory corroboration only, never this ground-truth escalation.\n"
+    "  8b. An ioc_reputation entry with malicious=None is only a listing (for a "
+    "domain or address, anyone can cause one, and popular sites have many). It "
+    "is not evidence against the file and never by itself justifies "
+    "'suspicious'.\n"
     "  8a. COMMUNITY-REPUTATION CONSENSUS. ioc_reputation entries marked "
     "malicious=true are COMMUNITY/OSINT signals (source_trust=community) unless "
     "stated otherwise. A SINGLE community reputation hit MUST NOT by itself "
@@ -360,7 +364,9 @@ _ENRICH_SYSTEM_PROMPT = (
     "reputation results from a sample, produce a 2-3 sentence narrative linking "
     "the IOCs to known malware families, infrastructure, or attack patterns, "
     "but only where the supplied results support it. Do not invent "
-    "attribution.\n\n"
+    "attribution. A result with malicious=None is an unconfirmed listing: do not "
+    "call that indicator malicious or name a malware family for it. Write plain "
+    "sentences with no headings or lists.\n\n"
     f"{NO_FEED_NOTICE}\n\n"
     f"{UNTRUSTED_TAG_CONTRACT}"
 )
@@ -1744,6 +1750,22 @@ def _encodable(text: str) -> str:
     return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
+_HEADING_LINE_RE = re.compile(r"(?m)^#{1,6}[ \t].*$\n?")
+
+
+def _report_options(model: str) -> dict[str, Any]:
+    """Settings only the current models accept. They always think first, so ask
+    for brief thought, and let the API retry on another model after a refusal,
+    which a report about hostile content can draw."""
+    if not model.startswith(("claude-opus-5-", "claude-sonnet-5-")):
+        return {}
+    return {
+        "output_config": {"effort": "low"},
+        "extra_headers": {"anthropic-beta": "server-side-fallback-2026-07-01"},
+        "extra_body": {"fallbacks": "default"},
+    }
+
+
 def _extract_text(resp: Any) -> str:
     return _encodable("".join(getattr(b, "text", "") for b in (resp.content or []))).strip()
 
@@ -2025,11 +2047,15 @@ async def run_analyze_chain(
                 system=_current_date_context() + _REPORT_SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": report_prompt}],
                 timeout=_SONNET_TIMEOUT_SECS,
+                **_report_options(sonnet_model),
             ),
         )
         total_latency_ms += int((time.monotonic() - t2) * 1000)
         total_cost_cents += _resp_cost_cents(sonnet_model, report_resp)
         report_md: str | None = _extract_text(report_resp) or None
+        # A refusal can stop part way: half a report is not shown.
+        if getattr(report_resp, "stop_reason", None) == "refusal":
+            report_md = None
         last_model_used = sonnet_model
         # Fail-loud truncation observability. A complete report should end
         # because the model finished ("end_turn"), NEVER because it ran into the
@@ -2060,7 +2086,9 @@ async def run_analyze_chain(
         if report_md:
             report_md = f"## {_COMMENTARY_HEADING}\n\n{report_md}"
     elif enrichment_text:
-        summary = f"{summary} {enrichment_text}".strip()[:4000]
+        # Its own paragraph, without any heading the model put on it.
+        narrative = _HEADING_LINE_RE.sub("", enrichment_text).strip()
+        summary = f"{summary}\n\n{narrative}".strip()[:4000]
 
     return _make_verdict(
         result,

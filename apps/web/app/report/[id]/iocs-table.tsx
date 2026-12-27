@@ -88,6 +88,27 @@ function reputationPill(cell: IocReputationCell, key: string): React.JSX.Element
 // Framed as absence-of-evidence — it never asserts the IOC is safe.
 const REPUTATION_CLEAN_LINE = "Checked — no abuse reports on file.";
 
+// A feed can return dozens of names: show a few, keep the rest a click away.
+const SHOWN_NAMES = 4;
+
+function nameList(label: string, names: string[]): React.JSX.Element {
+  const rest = names.slice(SHOWN_NAMES);
+  return (
+    <div key={label} style={repDetailRow}>
+      <span style={repDetailKey}>{label}</span>
+      {names.slice(0, SHOWN_NAMES).join(", ")}
+      {rest.length > 0 && (
+        <details>
+          <summary style={{ cursor: "pointer", color: "var(--accent)" }}>
+            {rest.length} more
+          </summary>
+          {rest.join(", ")}
+        </details>
+      )}
+    </div>
+  );
+}
+
 const repDetailRow: React.CSSProperties = {
   fontSize: "0.7rem",
   lineHeight: 1.35,
@@ -111,20 +132,10 @@ function reputationEntry(cell: IocReputationCell, key: string): React.JSX.Elemen
   const detail: React.JSX.Element[] = [];
   if (cell.malicious === true) {
     if (malware.length > 0) {
-      detail.push(
-        <div key="mw" style={repDetailRow}>
-          <span style={repDetailKey}>malware</span>
-          {malware.join(", ")}
-        </div>,
-      );
+      detail.push(nameList("malware", malware));
     }
     if (categories.length > 0) {
-      detail.push(
-        <div key="cat" style={repDetailRow}>
-          <span style={repDetailKey}>tags</span>
-          {categories.join(", ")}
-        </div>,
-      );
+      detail.push(nameList("tags", categories));
     }
     if (malware.length === 0 && categories.length === 0 && cell.label) {
       detail.push(
@@ -284,7 +295,7 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
   }
 
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div style={{ overflowX: "auto", overflowWrap: "anywhere" }}>
       <table
         style={{
           width: "100%",
@@ -394,7 +405,7 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
                     color: "var(--fg-dim)",
                     fontSize: "0.82rem",
                     lineHeight: 1.4,
-                    minWidth: "16rem",
+                    minWidth: "12rem",
                   }}
                 >
                   {ioc.description ?? ""}

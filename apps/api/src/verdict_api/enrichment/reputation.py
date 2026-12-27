@@ -174,6 +174,9 @@ async def _abuseipdb(client: httpx.AsyncClient, ioc_type: str, value: str) -> Io
         return None
 
 
+# A listing of one of these says something is hosted there, not that it is bad.
+_HOST_TYPES = ("domain", "ipv4", "ipv6")
+
 # OTX path section keyed by our ioc_type. URLs need URL-encoding into the path.
 _OTX_SECTION = {"ipv4": "IPv4", "ipv6": "IPv6", "domain": "domain", "hash": "file"}
 
@@ -244,6 +247,12 @@ async def _otx(client: httpx.AsyncClient, ioc_type: str, value: str) -> IocReput
         # *no-definitive-verdict* signal (malicious=None) and emit NO numeric
         # score — the old count*10 heuristic manufactured a fake severity that
         # downstream read as ground truth.
+        if ioc_type in _HOST_TYPES:
+            return _listing(
+                value, ioc_type, "otx",
+                f"Seen in {count} OTX community report{'s' if count != 1 else ''} "
+                "(unconfirmed)", ref,
+            )
         if not fams:
             return IocReputation(
                 value=value,
@@ -379,6 +388,11 @@ async def _urlhaus(client: httpx.AsyncClient, ioc_type: str, value: str) -> IocR
         refs = [ref[:300]] if isinstance(ref, str) and ref.startswith("https://") else [
             "https://urlhaus.abuse.ch/browse/"
         ]
+        if ioc_type in _HOST_TYPES:
+            return _listing(
+                value, ioc_type, "urlhaus",
+                "URLhaus lists malware links on this host (not this file's link)", refs[0],
+            )
         return IocReputation(
             value=value,
             ioc_type=ioc_type,
@@ -395,6 +409,17 @@ async def _urlhaus(client: httpx.AsyncClient, ioc_type: str, value: str) -> IocR
     except Exception as e:  # noqa: BLE001 — fail-open
         logger.debug("urlhaus lookup failed: %s", e.__class__.__name__)
         return None
+
+
+def _listing(value: str, ioc_type: str, source: str, label: str, ref: str) -> IocReputation:
+    """A domain or address that a community feed lists. Anyone can submit to these
+    feeds, and large shared sites collect listings, so this is shown to the reader
+    and the model but never counts as malicious by itself."""
+    return IocReputation(
+        value=value, ioc_type=ioc_type, source=source, found=True,
+        source_trust="community", malicious=None, score=None, label=label,
+        references=[ref],
+    )
 
 
 # Which sources apply to each IOC type. Hashes go to OTX(file) + ThreatFox only.

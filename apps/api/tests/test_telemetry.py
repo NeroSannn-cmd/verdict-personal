@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from verdict_api import telemetry
+from verdict_api.config import settings
 
 
 def test_cost_cents_known_models():
@@ -108,3 +109,7 @@ async def test_track_reraises_and_logs_only_the_error_class(telemetry_log):
         await telemetry.track(model="claude-sonnet-4-5", purpose="report", fn=call)
     assert "error=RuntimeError" in telemetry_log.text
     assert "secret-looking detail" not in telemetry_log.text
+
+
+def test_report_model_has_a_price():
+    assert settings.report_model in telemetry.MODEL_PRICES_USD_PER_MTOK

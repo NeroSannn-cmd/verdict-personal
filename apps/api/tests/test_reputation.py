@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from verdict_api.enrichment import reputation
+from verdict_api.enrichment import outbound, reputation
 from verdict_api.schemas.analysis import IocBundle
 
 
@@ -261,7 +261,7 @@ async def test_otx_emits_only_with_pulses(monkeypatch):
         ]}})
 
     _install(monkeypatch, _hit)
-    out = await reputation.enrich_reputation(IocBundle(domains=["evil.example.com"]))
+    out = await reputation.enrich_reputation(IocBundle(hashes=["c" * 64]))
     assert len(out) == 1 and out[0].source == "otx" and "Emotet" in out[0].malware
 
     def _no_pulse(method, url, kw):
@@ -374,6 +374,37 @@ async def test_urlhaus_match(monkeypatch):
     assert uh[0].source_trust == "community"
     assert any("malware_download" in c for c in uh[0].categories)
     assert uh[0].references == ["https://urlhaus.abuse.ch/url/123/"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bundle",
+    [
+        IocBundle(domains=["shared.example.com"]),
+        IocBundle(ipv4=["203.0.113.9"]),
+    ],
+)
+async def test_a_listed_domain_or_address_is_not_called_malicious(monkeypatch, bundle):
+    """Anyone can get a popular domain listed, so a listing is shown, not counted."""
+    monkeypatch.setattr(reputation.settings, "abuseipdb_api_key", None)
+    # Documentation addresses are never sent, so let this one through.
+    monkeypatch.setattr(outbound, "_public_ipv4", lambda _: True)
+
+    def _h(method, url, kw):
+        if "otx" in url:
+            return _Resp(body={"pulse_info": {"count": 2, "pulses": [
+                {"name": "x", "malware_families": [{"display_name": "Emotet"}]},
+            ]}})
+        if "urlhaus" in url:
+            return _Resp(body={"query_status": "ok", "urls": [{"url_status": "online"}]})
+        return _Resp(body={"query_status": "no_results"})
+
+    _install(monkeypatch, _h)
+    out = await reputation.enrich_reputation(bundle)
+    listed = [r for r in out if r.source in ("otx", "urlhaus")]
+    assert {r.source for r in listed} == {"otx", "urlhaus"}
+    assert all(r.malicious is None and r.score is None and not r.malware for r in listed)
+    assert all(r.found and r.label for r in listed)
 
 
 # --------------------------------------------------------------------------- #
