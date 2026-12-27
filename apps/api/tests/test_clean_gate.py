@@ -16,7 +16,7 @@ from verdict_api.llm import analyze_chain as chain_mod
 from verdict_api.main import app
 from verdict_api.schemas.analysis import AnalysisResult, FileType, PeInfo
 
-from ._docs import W, docx, field, package
+from ._docs import TYPES, W, docx, field, package, xlsx
 from ._pdf import CATALOG, PAGES, objstm_pdf, table_pdf
 from ._pe import build_import_pe
 from .test_analyze_llm_chain import _result, installed_client  # noqa: F401
@@ -58,7 +58,15 @@ def verdict_of(installed_client):  # noqa: F811
     (docx('<w:fldSimple w:instr=" NUMPAGES "/>'), "a.docx"),
     (_PDF, "a.pdf"),
     (objstm_pdf([CATALOG % b"", PAGES]), "a.pdf"),
-], ids=["txt", "md", "log", "docx", "page", "toc", "split", "simple", "pdf", "pdf-objstm"])
+    (xlsx("A1&\"|\"&B1"), "a.xlsx"),
+    (xlsx("TEXTJOIN(\"|\",TRUE,A1:B1)"), "a.xlsx"),
+    (xlsx("SUM(A1:B1)", **{"[Content_Types].xml": TYPES.replace(
+        "</Types>",
+        '<Default Extension="bin" ContentType="application/vnd.openxmlformats-'
+        'officedocument.spreadsheetml.printerSettings"/></Types>',
+    ), "xl/printerSettings/printerSettings1.bin": b"\0\x01settings"}), "a.xlsx"),
+], ids=["txt", "md", "log", "docx", "page", "toc", "split", "simple", "pdf", "pdf-objstm",
+        "pipe-literal", "textjoin", "printer-settings"])
 def test_a_file_checked_in_full_stays_clean(verdict_of, data, name):
     pytest.importorskip("yara")
     report = verdict_of(data, name)
@@ -110,6 +118,35 @@ _NOT_CLEAN = {
     "data-after-zip": (docx() + b"tail", "a.docx"),
     "data-after-pdf": (_PDF + b"tail", "a.pdf"),
     "data-before-pdf": (b"junk\n" + _PDF, "a.pdf"),
+    "shadowed-instr": (docx(
+        '<w:fldSimple xmlns:x="urn:x" w:instr=" DDEAUTO x " x:instr="PAGE"/>'), "a.docx"),
+    "shadowed-mark": (docx(field(" PAGE ") + field(" DDEAUTO x ").replace(
+        'w:fldCharType="begin"', 'w:fldCharType="begin" xmlns:x="urn:x" x:fldCharType="none"'
+    )), "a.docx"),
+    "foreign-field": (docx(
+        '<x:instrText xmlns:x="urn:x">PAGE </x:instrText>' + field(" DDEAUTO x ")), "a.docx"),
+    "field-text-outside": (docx(
+        "<w:r><w:instrText> PAGE </w:instrText></w:r>"
+        "<w:r><w:instrText> DDEAUTO x </w:instrText></w:r>"), "a.docx"),
+    "unmatched-end": (docx('<w:r><w:fldChar w:fldCharType="end"/></w:r>'), "a.docx"),
+    "shadowed-action": (package({
+        "ppt/presentation.xml": "<presentation/>",
+        "ppt/slides/slide1.xml":
+            '<sld xmlns:x="urn:x"><h action="ppaction://program" x:action="y"/></sld>',
+    }), "a.pptx"),
+    "svg": (docx(**{"word/media/a.svg": "<svg><script/></svg>"}),
+            "a.docx"),
+    "no-main-part": (package({"invoice.xml": "<document/>"}), "a.zip"),
+    "data-connection": (xlsx("1", **{"xl/connections.xml":
+        '<connections><connection><webPr url="http://files.example.com/p.iqy"/>'
+        "</connection></connections>"}), "a.xlsx"),
+    "renamed-connection": (xlsx("1", **{"xl/worksheets/sheet2.xml": "<connections/>"}),
+                           "a.xlsx"),
+    "main-part-kind": (package({"word/document.xml": "<worksheet/>"}), "a.docx"),
+    "web-formula": (xlsx('_xlfn.WEBSERVICE("http://files.example.com")'), "a.xlsx"),
+    "pipe-after-literal": (xlsx('"a"&cmd|\'/c x\'!A0'), "a.xlsx"),
+    "pdf-gotor": (table_pdf({
+        1: CATALOG % b"/OpenAction<</S/GoToR/F(a.pdf)>>", 2: PAGES}), "a.pdf"),
     "legacy-office": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "a.doc"),
 }
 

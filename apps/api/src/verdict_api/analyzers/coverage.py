@@ -31,8 +31,45 @@ _STRAY_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]")
 
 # Parts an Office package may hold and still be read in full here.
 _XML_SUFFIXES = (".xml", ".rels", ".vml")
+# SVG is not among them: it can hold script.
 _PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".emf", ".wmf", ".tif",
-                     ".tiff", ".svg")
+                     ".tiff")
+_MAIN_PARTS = {
+    "word/document.xml": "document",
+    "xl/workbook.xml": "workbook",
+    "ppt/presentation.xml": "presentation",
+}
+# The root elements of the parts that hold a document's content and looks. A
+# part of any other kind, such as a data connection, is not on the list. The
+# root says what a part is, whatever it is called.
+_PART_ROOTS = frozenset({
+    "Types", "Relationships", "Properties", "coreProperties", "datastoreItem",
+    "labelList", "theme", "themeOverride", "wsDr", "drawing", "chartSpace",
+    "chartStyle", "colorStyle", "userShapes", "dataModel", "layoutDef", "styleDef",
+    "colorsDef", "xml",
+    # Word
+    "document", "styles", "settings", "webSettings", "fonts", "numbering",
+    "footnotes", "endnotes", "comments", "commentsEx", "commentsIds",
+    "commentsExtensible", "people", "hdr", "ftr", "glossaryDocument",
+    # Excel
+    "workbook", "worksheet", "chartsheet", "styleSheet", "sst", "calcChain",
+    "metadata", "table", "pivotTableDefinition", "pivotCacheDefinition",
+    "pivotCacheRecords", "personList", "ThreadedComments",
+    # PowerPoint
+    "presentation", "sld", "sldLayout", "sldMaster", "notes", "notesMaster",
+    "handoutMaster", "presentationPr", "viewPr", "tblStyleLst", "cmAuthorLst",
+    "cmLst", "authorLst",
+})
+# Data an add-in keeps with a document, of any shape.
+_CUSTOM_PART_RE = re.compile(r"customxml/item[0-9]*\.xml")
+_WORD_NAMESPACES = (
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main",
+)
+_FIELD_ELEMENTS = frozenset({"fldSimple", "fldChar", "instrText", "delInstrText"})
+_FIELD_ATTRIBUTES = frozenset({"instr", "fldCharType"})
+# Content types that can run whatever their part is called.
+_ACTIVE_TYPES = ("vbaproject", "macroenabled", "activex", "connections", "querytable")
 _MAX_PARTS = 4096
 _MAX_PART_BYTES = 16 * 1024 * 1024
 _MAX_XML_BYTES = 64 * 1024 * 1024
@@ -51,9 +88,16 @@ _TEXT_FIELDS = frozenset({
     "TIME", "TITLE", "TOA", "TOC", "USERNAME", "XE",
 })
 _ACTIVE_ELEMENTS = frozenset({"altChunk", "ddeLink", "oleLink"})
-_ACTIVE_ACTIONS = ("ppaction://program", "ppaction://macro", "ppaction://ole")
+_ACTIVE_ACTIONS = (
+    "ppaction://program", "ppaction://macro", "ppaction://ole", "ppaction://hlinkfile",
+)
 # Spreadsheet elements whose text is a formula, where "|" asks another program.
 _FORMULA_ELEMENTS = frozenset({"f", "formula", "formula1", "formula2", "definedName"})
+_QUOTED_RE = re.compile(r'"[^"]*"')
+# Functions that fetch from outside or call into the machine.
+_OUTWARD_FORMULA_RE = re.compile(
+    r"(?i)(?<![a-z0-9])(?:webservice|rtd|image|call|register(?:\.id)?|exec)\s*\("
+)
 
 
 def unread_errors(errors: list[str]) -> list[str]:
@@ -83,11 +127,13 @@ class _PartScan:
     """One XML part, read as a stream so that entities, CDATA and encodings are
     resolved before anything is compared."""
 
-    def __init__(self, content_types: bool) -> None:
-        self.content_types = content_types
+    def __init__(self, part: str) -> None:
+        self.part = part
+        self.content_types = part == "[content_types].xml"
+        self.root = ""
         self.element = ""
         self.fields: list[list[str] | None] = []
-        self.loose: list[str] = []
+        self.formula: list[str] = []
         self.size = 0
 
     def run(self, raw: bytes) -> None:
@@ -98,9 +144,11 @@ class _PartScan:
         parser.CharacterDataHandler = self.text
         parser.StartDoctypeDeclHandler = self.doctype
         parser.Parse(raw, True)
-        for buffer in [*self.fields, self.loose or None]:
+        for buffer in self.fields:
             if buffer is not None:
                 self.field("".join(buffer))
+        if self.root != _MAIN_PARTS.get(self.part, self.root):
+            raise _Active("the main part is not what its name says")
 
     def doctype(self, *_args: object) -> None:
         raise _Active("a part declares a document type")
@@ -110,23 +158,54 @@ class _PartScan:
         if not name or name[1].upper() not in _TEXT_FIELDS:
             raise _Active("a Word field that is not on the text-only list")
 
+    def field_attributes(self, namespace: str, attributes: dict[str, str]) -> dict[str, str]:
+        """The attributes of a field element. Another namespace can carry a
+        second attribute of the same name, so only Word's own are accepted."""
+        values = {}
+        for key, value in attributes.items():
+            space, _, local = key.rpartition("}")
+            if local in _FIELD_ATTRIBUTES:
+                if space != namespace:
+                    raise _Active("a Word field written in a way that is not read")
+                values[local] = value
+        return values
+
     def start(self, name: str, attributes: dict[str, str]) -> None:
-        self.element = name.rsplit("}", 1)[-1]
-        values = {key.rsplit("}", 1)[-1]: value for key, value in attributes.items()}
+        namespace, _, self.element = name.rpartition("}")
+        if not self.root:
+            self.root = self.element
+            if self.root not in _PART_ROOTS and not _CUSTOM_PART_RE.fullmatch(self.part):
+                raise _Active("a part of a kind that is not analysed")
         if self.element in _ACTIVE_ELEMENTS:
             raise _Active(f"a {self.element} element")
-        if any(mark in v.lower() for v in values.values() for mark in _ACTIVE_ACTIONS):
+        # Every value: two namespaces may give an element the same attribute.
+        if any(mark in v.lower() for v in attributes.values() for mark in _ACTIVE_ACTIONS):
             raise _Active("an action that starts a program or macro")
-        if self.element == "fldSimple":
-            self.field(values.get("instr", ""))
-        elif self.element == "fldChar":
-            self.field_mark(values.get("fldCharType", ""))
-        elif self.content_types and "xml" in values.get("ContentType", "").lower():
-            # A part read as XML under a picture's name would be passed over.
-            part = (values.get("PartName") or "." + values.get("Extension", "")).lower()
-            picture = values["ContentType"].lower().startswith("image/")
-            if not picture and not part.endswith(_XML_SUFFIXES):
-                raise _Active("an XML part under another kind of name")
+        if self.element in _FIELD_ELEMENTS:
+            if namespace not in _WORD_NAMESPACES:
+                raise _Active("a Word field written in a way that is not read")
+            values = self.field_attributes(namespace, attributes)
+            if self.element == "fldSimple":
+                self.field(values.get("instr", ""))
+            elif self.element == "fldChar":
+                self.field_mark(values.get("fldCharType", ""))
+        elif self.content_types:
+            self.content_type(attributes)
+
+    def content_type(self, attributes: dict[str, str]) -> None:
+        if any("}" in key for key in attributes):
+            raise _Active("a content type written in a way that is not read")
+        declared = attributes.get("ContentType", "").split(";")[0].strip().lower()
+        if any(mark in declared for mark in _ACTIVE_TYPES):
+            raise _Active("a part declared as something that can act")
+        # A part read as XML under a picture's name would be passed over.
+        part = (attributes.get("PartName") or "." + attributes.get("Extension", "")).lower()
+        if (
+            declared.endswith(("+xml", "/xml"))
+            and not declared.startswith("image/")
+            and not part.endswith(_XML_SUFFIXES)
+        ):
+            raise _Active("an XML part under another kind of name")
 
     def field_mark(self, kind: str) -> None:
         if kind == "begin":
@@ -144,8 +223,18 @@ class _PartScan:
                 self.fields.pop()
             else:
                 self.fields[-1] = None
+        else:
+            raise _Active("a Word field whose marks do not match")
 
-    def end(self, _name: str) -> None:
+    def end(self, name: str) -> None:
+        if name.rpartition("}")[2] in _FORMULA_ELEMENTS and self.formula:
+            # A pipe inside a quoted string is only text.
+            bare = _QUOTED_RE.sub("", "".join(self.formula))
+            self.formula = []
+            if "|" in bare:
+                raise _Active("a formula that can start another program")
+            if _OUTWARD_FORMULA_RE.search(bare):
+                raise _Active("a formula that reaches outside the file")
         self.element = ""
 
     def text(self, data: str) -> None:
@@ -154,9 +243,12 @@ class _PartScan:
             if self.size > _MAX_FIELD_CHARS:
                 raise _Active("too much field text")
             buffer = self.fields[-1] if self.fields else None
-            (self.loose if buffer is None else buffer).append(data)
-        elif self.element in _FORMULA_ELEMENTS and "|" in data:
-            raise _Active("a formula that can start another program")
+            if buffer is not None:
+                buffer.append(data)
+            elif data.strip():
+                raise _Active("field text outside a field")
+        elif self.element in _FORMULA_ELEMENTS:
+            self.formula.append(data)
 
 
 def _ooxml_problem(data: bytes) -> str | None:
@@ -173,7 +265,7 @@ def _ooxml_problem(data: bytes) -> str | None:
                 return "too many parts"
             if len(set(names)) != len(names):
                 return "two parts have the same name"
-            if "[content_types].xml" not in names:
+            if "[content_types].xml" not in names or not _MAIN_PARTS.keys() & set(names):
                 return "not an Office package"
             for part, name in zip(parts, names, strict=True):
                 if name.endswith(("/", *_PICTURE_SUFFIXES)):
@@ -190,7 +282,7 @@ def _ooxml_problem(data: bytes) -> str | None:
                 if len(raw) > _MAX_PART_BYTES or total > _MAX_XML_BYTES:
                     return "parts too large to check"
                 try:
-                    _PartScan(name == "[content_types].xml").run(raw)
+                    _PartScan(name).run(raw)
                 except expat.ExpatError:
                     # Office writes old drawing markup that is not well formed.
                     lowered = raw.lower()
