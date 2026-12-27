@@ -334,8 +334,9 @@ def test_office_package_behind_other_data_is_reported():
     assert len(warnings) == 1 and "follows other data" in warnings[0]
 
 
-def test_plain_zip_behind_other_data_is_not_reported():
-    assert _run(b"just some text\n" * 10 + _zip(("a.txt", "x")))[1] == []
+def test_plain_zip_behind_other_data_is_reported_as_an_archive():
+    warnings = _run(b"just some text\n" * 10 + _zip(("a.txt", "x")))[1]
+    assert len(warnings) == 1 and "a ZIP archive follows" in warnings[0]
 
 
 def _directory_only_zip(entries: int, last: bytes = b"") -> bytes:
@@ -467,11 +468,7 @@ def test_an_office_package_behind_another_type_is_noted(prefix: bytes, kind: str
     assert [w for w in warnings if "follows other data" in w]
 
 
-@pytest.mark.parametrize("data", [
-    b"%PDF-1.7\n" + _zip(("readme.txt", "x")),
-    b"%PDF-1.7\n[Content_Types].xml\n%%EOF\n",
-], ids=["plain-zip-behind", "name-only"])
-def test_no_note_without_an_office_package(data: bytes):
+def test_the_part_name_alone_is_not_noted():
     warnings: list[str] = []
-    detect(data, warnings)
+    detect(b"%PDF-1.7\n[Content_Types].xml\n%%EOF\n", warnings)
     assert warnings == []

@@ -69,10 +69,20 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB
 _FILENAME_CAP = 255
 _CONTENT_TYPE_CAP = 255  # AnalysisResult.content_type max_length
 
-# Compressed formats that are never unpacked: gzip, 7-Zip, RAR, CAB, xz, bzip2.
+# Compressed formats that are never unpacked: gzip, 7-Zip, RAR, CAB, xz, bzip2,
+# zstd, lz4 and ar (.deb).
 _ARCHIVE_MAGICS = (
     b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"MSCF\0\0\0\0",
-    b"\xfd7zXZ\0", b"BZh",
+    b"\xfd7zXZ\0", b"BZh", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"!<arch>\n",
+)
+# tar and ISO images are marked further in, and their start can look like text.
+_TAR_MAGICS = (b"ustar\x0000", b"ustar  \0")
+_ISO_MAGIC = b"\x01CD001"
+# XML forms of a Word document: the flat package and Word 2003. Either can name
+# a remote template or hold macros, and neither is parsed.
+_OFFICE_XML_MARKS = (
+    "schemas.microsoft.com/office/2006/xmlPackage",
+    "schemas.microsoft.com/office/word/2003/wordml",
 )
 
 
@@ -208,6 +218,15 @@ def _run_extractors(
         errors.append("zip: the files inside this archive were not unpacked or analysed")
     elif detected == "unknown" and data.startswith(_ARCHIVE_MAGICS):
         errors.append("archive: this compressed file was not unpacked or analysed")
+
+    if data[257:265] in _TAR_MAGICS or data[0x8000:0x8006] == _ISO_MAGIC:
+        errors.append("archive: this tar or ISO image was not unpacked or analysed")
+    if (
+        detected in ("text", "script", "unknown")
+        and text.lstrip("\ufeff \t\r\n").startswith("<")
+        and any(mark in text for mark in _OFFICE_XML_MARKS)
+    ):
+        errors.append("office: an Office document in XML form; Office analysis was not run")
 
     # Strings — always.
     try:

@@ -29,6 +29,8 @@ cannot be settled, a note is added to ``warnings``.
 
 from __future__ import annotations
 
+import re
+
 from verdict_api.schemas.analysis import FileType
 
 # Cap on the leading bytes used by the signature and text heuristics. The ZIP
@@ -40,15 +42,15 @@ _CONTENT_TYPES = b"[content_types].xml"
 # Office documents hold tens to thousands of parts. The walk of this many
 # records takes well under a second; beyond it the answer is "cannot tell".
 _MAX_DIRECTORY_ENTRIES = 100_000
+# A PDF header with its version, wherever it lies.
+_PDF_HEADER_RE = re.compile(rb"%PDF-[12]\.\d")
 
 
-def _zip_lists_content_types(data: bytes) -> bool | None:
-    """Whether the ZIP directory names ``[Content_Types].xml``, the part every
-    Office package has. None if the directory cannot be read to its end.
+def _zip_directory(data: bytes) -> tuple[int, int] | None:
+    """Where the ZIP directory starts and ends, or None if there is none.
 
     The end record is found as ``zipfile`` finds it, and the directory is taken
     to end where that record starts, so data before the archive is harmless.
-    Only the fixed fields of each record are read; nothing is unpacked.
     """
     end = data.rfind(b"PK\x05\x06", max(0, len(data) - 0xFFFF - 22))
     if end < 0 or end + 22 > len(data):
@@ -63,8 +65,25 @@ def _zip_lists_content_types(data: bytes) -> bool | None:
         size = int.from_bytes(data[zip64 + 40 : zip64 + 48], "little")
         end = zip64
     pos = end - size
-    if pos < 0:
+    return (pos, end) if pos >= 0 else None
+
+
+def _zip_follows_data(data: bytes) -> bool:
+    """True if a ZIP archive with at least one entry ends this file."""
+    found = _zip_directory(data)
+    return found is not None and data[found[0] : found[0] + 4] == b"PK\x01\x02"
+
+
+def _zip_lists_content_types(data: bytes) -> bool | None:
+    """Whether the ZIP directory names ``[Content_Types].xml``, the part every
+    Office package has. None if the directory cannot be read to its end.
+
+    Only the fixed fields of each record are read; nothing is unpacked.
+    """
+    found = _zip_directory(data)
+    if found is None:
         return None
+    pos, end = found
     for _ in range(_MAX_DIRECTORY_ENTRIES):
         if pos >= end:
             break
@@ -91,16 +110,28 @@ def detect(data: bytes, warnings: list[str] | None = None) -> FileType:
             appended here.
     """
     result = _classify(data, warnings if warnings is not None else [])
-    # An Office package behind other data gets no Office analysis. Say so.
+    if warnings is None:
+        return result
+    # An archive or document behind other data gets no analysis of its own.
+    # Say so.
+    if result.detected not in ("ooxml", "zip") and data[:4] not in _ZIP_MAGICS:
+        if _zip_lists_content_types(data):
+            warnings.append(
+                "detect: an Office package follows other data in this file; "
+                "Office analysis was not run"
+            )
+        elif _zip_follows_data(data):
+            warnings.append(
+                "detect: a ZIP archive follows other data in this file; "
+                "it was not unpacked or analysed"
+            )
     if (
-        warnings is not None
-        and result.detected not in ("ooxml", "zip")
-        and data[:4] not in _ZIP_MAGICS
-        and _zip_lists_content_types(data)
+        result.detected in ("unknown", "text", "script")
+        and _PDF_HEADER_RE.search(data)
+        and b"%%EOF" in data
     ):
         warnings.append(
-            "detect: an Office package follows other data in this file; "
-            "Office analysis was not run"
+            "detect: a PDF starts further into this file; PDF analysis was not run"
         )
     return result
 
