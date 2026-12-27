@@ -272,7 +272,7 @@ export function Uploader(): React.JSX.Element {
         </p>
         <p style={{ color: "var(--fg-dim)", fontSize: "0.85rem" }}>
           Up to {Math.floor(MAX_UPLOAD_BYTES / (1024 * 1024))} MiB. Executables,
-          documents, archives, scripts.
+          documents, scripts.
         </p>
         <p
           style={{

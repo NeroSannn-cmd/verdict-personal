@@ -23,7 +23,7 @@ export default async function ReportPage(
       <ReportLoader analysisId={id} />
 
       <footer>
-        <span>© 2026 Verdict Lab</span>
+        <span>© 2026 Verdict</span>
       </footer>
     </main>
   );

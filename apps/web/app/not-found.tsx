@@ -22,7 +22,7 @@ export default function NotFound(): React.JSX.Element {
       </section>
 
       <footer>
-        <span>© 2026 Verdict Lab</span>
+        <span>© 2026 Verdict</span>
       </footer>
     </main>
   );

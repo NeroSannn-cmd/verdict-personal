@@ -52,11 +52,6 @@
 | 2026-12-26 | Treat every behaviour marker, and every part of a PE that could not be read, as evidence against a signature | Pick the strong markers only, or ignore gaps | Picking would be writing a new indicator list, and a gap is not absence. Cost: of 842 System32 files with nothing else against them, 195 would no longer be cleared, many on the substring `sdelete` |
 | 2026-12-26 | Send a name only if its last label is in the saved IANA list | A longer list of internal suffixes | Internal suffixes cannot be listed in full. Cost: a top-level domain newer than the list is not looked up |
 | 2026-12-26 | Keep hashes found in an address's private parts in a field of `IocBundle` that is never stored or returned | Drop them from the report, or pass the file text to the lookup | The report should still show them, and the lookup needs no more of the file |
-
-## Dependencies (2026-12-25)
-Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
-advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
-Why: a smaller change to verify, and very new releases carry more supply-chain risk.
 | 2026-12-27 | Do not ship Microsoft's root list; each user fetches the pinned copy. Removed from git history too | Keep it in the repo | Its source grants no right to redistribute it. Cost: a fresh clone trusts no signer until the script is run |
 | 2026-12-27 | License the project's own code under MIT, held under the owner's GitHub handle | No licence | Without one, readers may not reuse the code. Third-party items keep their own terms |
 | 2026-12-27 | Every external relationship but a hyperlink counts as loading content (red flag); a `file:` path on a local drive does not | List the dangerous types | A list misses types. Cost: a linked remote picture or workbook link is flagged too |
@@ -67,3 +62,16 @@ Why: a smaller change to verify, and very new releases carry more supply-chain r
 | 2026-12-27 | Note an embedded file unless it is an Office package of markup and pictures that loads nothing; open one level only | Note every embedded file, or analyse them all recursively | Charts carry a workbook, so noting all would hit ordinary documents, and recursion is a new analyzer. Cost: equation and ActiveX objects make a document `unknown` |
 | 2026-12-27 | An OLE file with no Word, Excel or PowerPoint stream is noted as not analysed | List the containers to note (MSI, MSG) | A list misses types. Cost: every `.msi`, legacy Visio and Publisher file is never `clean` |
 | 2026-12-27 | A model `clean` on a document that loads external content becomes `unknown` in code | Leave it to the triage rule | The model reads the file's own text and can be talked out of a rule. `unknown` does not accuse a linked workbook |
+| 2026-12-27 | Settings are read from the repository root `.env` only (replaces searching parent folders; `apps/api/.env` is no longer read) | Search upwards | A `.env` above the repository was picked up |
+| 2026-12-27 | Read PDF facts from the parsed objects, with limits on objects and nodes | Keep the byte search | Compressed and escaped names were missed. A byte hit the parser did not confirm now only blocks `clean` |
+| 2026-12-27 | `clean` is earned: the report records coverage, and only listed formats, parts and Word fields can be complete. No YARA scan means never `clean` | Add each unread format to a block list | A block list misses the next one. Cost: programs without a trusted signature, scripts, ZIPs and most formats are never `clean`. The owner should confirm the text extension and Word field lists |
+| 2026-12-27 | Send a text file or script to the model whole, up to 24,000 characters; any omission makes the file not `clean`. A context word in the file no longer lowers an indicator | Send the first 30 strings | The model was asked to clear text it had not seen. Cost: larger prompts, not tried against a real model |
+| 2026-12-27 | One code function sets a floor, a ceiling and what blocks `clean`, after every clamp and when the model fails (replaces the rows above that left YARA-type hits to the prompt) | Prompt rules only | Text in a file can talk a model out of a rule. An embedded-program YARA hit sets no floor on containers. Cost: 6 of 300 sampled System32 programs were raised to `suspicious`, all for the injection import pair |
+| 2026-12-27 | Parse each upload in a spawned process with a 60 s deadline and a 1.5 GB cap; two run, four wait, then 503 (replaces the 2026-12-25 worker threads) | Keep threads and more limits | A thread cannot be stopped. Cost: about 0.8 s more per upload on Windows. It is not a sandbox. The owner has not yet confirmed this reversal |
+| 2026-12-27 | Strip URL userinfo, query and fragment and email local parts from prompts and rules; no email address in rules. Rule conditions are otherwise unchanged | Also change which indicators are eligible and how they match | Those are detection logic, which is the owner's to write or approve |
+| 2026-12-27 | When code changes the label, the summary is a code sentence and the model's words are kept apart as commentary | Append a note to the model's summary | Injected text stayed the headline |
+
+## Dependencies (2026-12-25)
+Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
+advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
+Why: a smaller change to verify, and very new releases carry more supply-chain risk.

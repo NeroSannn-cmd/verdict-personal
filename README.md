@@ -8,7 +8,7 @@ it and reports what it found.
 You need:
 
 - [uv](https://docs.astral.sh/uv/)
-- Node.js 20.9 or newer
+- Node.js 20.9 or newer (22.18 or newer to run the web tests)
 - pnpm 10.33.0 (`corepack enable` provides it)
 - Python 3.12 or newer (if none is installed, uv downloads one)
 
@@ -41,7 +41,9 @@ If a port is taken: `uv run scripts/run.py --api-port 8081 --web-port 3001`.
 - For any file, pulls out text strings and indicators (addresses, domains, URLs, hashes), runs a
   few starter YARA rules, and notes abuse of built-in Windows tools.
 - Shows these findings on the report page, which you can print or download as JSON.
-- With an Anthropic API key, a model reads that summary and gives a verdict and a written report.
+- With an Anthropic API key, a model reads that summary (and the whole of a short text file or
+  script) and gives a verdict and a written report. Code limits what it can say: evidence in the
+  file sets a lowest verdict, and `clean` is allowed only for a file that was checked in full.
   For suspicious or malicious verdicts it also offers YARA, Sigma and SIEM query rules, built by
   code from the indicators. The model writes no rule logic.
 
@@ -52,21 +54,39 @@ If a port is taken: `uv run scripts/run.py --api-port 8081 --web-port 3001`.
 - **No threat feed.** No list of known-bad files is consulted. No match is not evidence of safety.
 - **No verdict without a key.** You get the static findings and nothing that says good or bad,
   and no detection rules. The one exception: a file whose hash is on a short built-in list of
-  known Windows system files is marked clean.
+  known Windows system files (a small seed from one Windows build) is marked clean.
 - It does not unpack archives (ZIP, 7z and so on) to analyse what is inside.
 - It has no accounts and is not a service. Do not expose it to a network.
 
-A verdict is a model's opinion about a summary. It can be wrong in both directions, and text
-inside a hostile file can try to steer it.
+A verdict is a model's opinion within limits set by code. It can be wrong in both directions.
+
+See a [sample report and detection pack](docs/sample-report.md), made with a stub in place of the
+model.
+
+## Threat model
+
+The uploaded file is hostile. It may try to crash or stall the parsers, to steer the model with
+text, to get markup or links into the report, or to put your own secrets into a rule.
+
+- Parsing runs in a separate process with a time and memory limit. **It is not a sandbox**: that
+  process has your rights, so a code execution bug in a parser would too.
+- The model's words cannot lower the verdict below the code's floor or clear a file that was not
+  checked in full. They can still be wrong or misleading, and are headed as commentary when
+  overruled.
+- The servers listen on `127.0.0.1` and refuse foreign `Host` and `Origin` headers. Other
+  programs and users on the same machine are trusted.
+
+[`SECURITY.md`](SECURITY.md) says what `clean` and `unknown` claim.
 
 ## Limits
 
 - Hostile files are capped in size, counts and time, so some content is skipped. The report lists
-  what was skipped or cut under its warnings. A skipped part is not a clean part.
+  what was not checked, and such a file is not called `clean`.
 - Lists of indicators are capped, so enough decoys can push a real one out.
-- Some cases take tens of seconds and several hundred MB of memory. Two analyses run at once.
+- Each analysis runs in a process of its own, stopped after 60 s or 1.5 GB. Two run at once,
+  four wait, and further uploads are told to retry.
 - 30 uploads a minute. The newest 200 reports are kept (at most 64 MiB).
-- PDF features are found by a byte search, so compressed or disguised names are missed.
+- A secret written outside a URL in a file's text (`password=...`) is sent to the model.
 
 `PROGRESS.md` lists the known flaws in detail.
 

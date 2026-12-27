@@ -16,7 +16,7 @@ export default function AnalyzePage(): React.JSX.Element {
       <Uploader />
 
       <footer>
-        <span>© 2026 Verdict Lab</span>
+        <span>© 2026 Verdict</span>
       </footer>
     </main>
   );

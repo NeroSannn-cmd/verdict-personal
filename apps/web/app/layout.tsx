@@ -12,7 +12,7 @@ const geistMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Verdict — from sample to deployed detection",
+  title: "Verdict — static file triage",
   description: "Local static analysis of a file, with indicators and detection rules.",
   robots: { index: false, follow: false },
   icons: { icon: "/favicon.svg" },
