@@ -13,6 +13,7 @@ import zipfile
 from xml.parsers import expat
 
 from verdict_api.analyzers import formulas
+from verdict_api.enrichment.redact import has_two_readings
 from verdict_api.schemas.analysis import Coverage, FileType, OleInfo, PdfInfo, PeInfo
 
 # Characters of a text file that are sent to the model. A longer one is cut.
@@ -76,6 +77,7 @@ _MAX_PART_BYTES = 16 * 1024 * 1024
 _MAX_XML_BYTES = 64 * 1024 * 1024
 _MAX_FIELD_DEPTH = 32
 _MAX_FIELD_CHARS = 64 * 1024
+TWO_HOSTS = "an address names one host to a browser and another to other software"
 
 # Word fields that only lay out or repeat text. Anything else (DDE, INCLUDETEXT,
 # LINK, MACROBUTTON, a computed name and so on) is not.
@@ -222,6 +224,8 @@ class _PartScan:
         namespace, _, element = name.rpartition("}")
         self.enter(_Open(namespace, element))
         self.formula_attributes(element, attributes)
+        if any(has_two_readings(value) for value in attributes.values()):
+            raise _Active(TWO_HOSTS)
         if not self.root:
             self.root = element
             if self.root not in _PART_ROOTS and not _CUSTOM_PART_RE.fullmatch(self.part):
@@ -359,6 +363,7 @@ def assess(
     ole: OleInfo | None,
     pdf: PdfInfo | None,
     errors: list[str],
+    two_hosts: bool = False,
 ) -> Coverage:
     """What was checked, what was not, and whether that is the whole file."""
     checked = ["text strings and indicators"]
@@ -366,6 +371,8 @@ def assess(
         checked.append("starter YARA rules")
     not_checked: list[str] = []
     problems = [f"not read: {e}" for e in unread_errors(errors)]
+    if two_hosts:
+        problems.append(TWO_HOSTS)
     detected = file_type.detected
 
     if detected == "pe":

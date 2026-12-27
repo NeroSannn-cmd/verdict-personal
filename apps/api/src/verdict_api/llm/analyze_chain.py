@@ -1318,13 +1318,13 @@ def _sample_text(result: AnalysisResult, data: bytes | None) -> str | None:
 
 
 def _masked_text(text: str, omitted: list[str]) -> str:
-    """The text without URL credentials, queries or email local parts. What a
-    URL loses can be anything, so that is recorded as not sent. A local part
-    holds no space or punctuation that could make it an instruction."""
-    stripped = strip_urls(text)
-    if stripped != text and _MASKED not in omitted:
+    """The text without URL credentials, queries or email local parts. Any of
+    them can be words the file wrote, so a text that loses one is recorded as
+    not sent whole."""
+    masked = mask_emails(strip_urls(text))
+    if masked != text and _MASKED not in omitted:
         omitted.append(_MASKED)
-    return mask_emails(stripped)
+    return masked
 
 
 def _cut_text(text: str, omitted: list[str]) -> str:

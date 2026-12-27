@@ -88,7 +88,8 @@ def test_the_report_prompt_does_not_ask_for_json():
     b"https://example.com/#;Add-MpPreference(-ExclusionPath:C:\\)\n",
     b"x://run;calc.exe;whoami@example.com\n",
     b"see http://example.com/page?id=1 today\n",
-], ids=["fragment", "userinfo", "query"])
+    b"write to someone@example.com today\n",
+], ids=["fragment", "userinfo", "query", "email"])
 def test_text_masked_out_of_an_address_is_recorded(installed_client, data):  # noqa: F811
     report, _prompt = _scan(installed_client, data, "a.txt")
     assert any("masked" in n for n in report["coverage"]["not_checked"])
@@ -98,8 +99,8 @@ def test_text_masked_out_of_an_address_is_recorded(installed_client, data):  # n
 
 @pytest.mark.parametrize("data", [
     b"see http://example.com/page today\n",
-    b"write to someone@example.com today\n",
-], ids=["plain-url", "email"])
+    b"ask @someone about it @ noon\n",
+], ids=["plain-url", "at-signs"])
 def test_a_text_with_nothing_of_substance_masked_stays_clean(installed_client, data):  # noqa: F811
     report, _prompt = _scan(installed_client, data, "a.txt")
     assert report["verdict"]["label"] == "clean", report["coverage"]

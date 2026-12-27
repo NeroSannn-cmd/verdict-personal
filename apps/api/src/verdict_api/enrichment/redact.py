@@ -3,6 +3,9 @@
 The local report keeps every value as found. The model prompts and the detection
 rules get a URL without userinfo, query or fragment, and an email address without
 its local part. A secret written any other way in a file's text is still sent.
+
+A browser ends the host of a web address at a backslash; other software does not.
+Where that changes which host is named, both hosts are kept.
 """
 
 from __future__ import annotations
@@ -22,7 +25,35 @@ _AUTHORITY_END = re.compile(r"[/?#]")
 _HOSTPORT = re.compile(r"(\[[^\[\]]*\]|[^\[\]:]*)(:[0-9]*)?")
 
 
-def _url_parts(rest: str) -> tuple[str, str, str]:
+# The schemes whose addresses a browser reads with "\\" as "/".
+_BROWSER_SCHEMES = frozenset({"http://", "https://", "ftp://", "ws://", "wss://"})
+_BROWSER_END = re.compile(r"[/?#\\]")
+
+
+def _browser_authority(scheme: str, rest: str) -> str | None:
+    """The authority a browser reads, when it names another host than the plain
+    reading does. None when there is only one host to see."""
+    if scheme.lower() not in _BROWSER_SCHEMES or "\\" not in rest:
+        return None
+    end = _AUTHORITY_END.search(rest)
+    other = (rest[: end.start()] if end else rest).rpartition("@")[2].split("\\")[0]
+    # A browser also passes over any slashes before the host.
+    authority = _BROWSER_END.split(rest.lstrip("\\/"), maxsplit=1)[0]
+    host = authority.rpartition("@")[2]
+    if not (other and host and _HOSTPORT.fullmatch(host)) or host.lower() == other.lower():
+        return None
+    return authority
+
+
+def has_two_readings(text: str) -> bool:
+    """Whether some address in ``text`` names one host to a browser and another
+    to other software."""
+    return "\\" in text and any(
+        _browser_authority(m.group(1), m.group(2)) is not None for m in _URL.finditer(text)
+    )
+
+
+def _url_parts(scheme: str, rest: str) -> tuple[str, str, str]:
     """(userinfo, host and path, what follows) of a URL without its scheme."""
     end = _AUTHORITY_END.search(rest)
     authority = rest[: end.start()] if end else rest
@@ -33,7 +64,13 @@ def _url_parts(rest: str) -> tuple[str, str, str]:
     tail = rest[len(userinfo) + 1:] if userinfo else rest
     for mark in "?#":
         tail = tail.split(mark, 1)[0]
-    return userinfo, tail, rest[len(userinfo) + bool(userinfo) + len(tail):]
+    after = rest[len(userinfo) + bool(userinfo) + len(tail):]
+    if (seen := _browser_authority(scheme, rest)) is not None:
+        # Both hosts, and nothing of either reading's credential.
+        first_userinfo, _, host = seen.rpartition("@")
+        between = userinfo[userinfo.find(seen) + len(seen):]
+        return f"{first_userinfo} {between}".strip(), f"{host}\\@{tail}", after
+    return userinfo, tail, after
 
 
 def strip_url(url: str) -> str:
@@ -41,13 +78,13 @@ def strip_url(url: str) -> str:
     match = _URL.match(url)
     if match is None:
         return url
-    _userinfo, kept, _after = _url_parts(match.group(2))
+    _userinfo, kept, _after = _url_parts(*match.groups())
     return match.group(1) + (kept or REDACTED)
 
 
 def strip_urls(text: str) -> str:
     """``text`` with every URL in it stripped."""
-    return _URL.sub(lambda m: m.group(1) + (_url_parts(m.group(2))[1] or REDACTED), text)
+    return _URL.sub(lambda m: m.group(1) + (_url_parts(*m.groups())[1] or REDACTED), text)
 
 
 def mask_emails(text: str) -> str:
@@ -67,7 +104,7 @@ def userinfo_of(urls: list[str]) -> str:
     for url in urls:
         match = _URL.match(url)
         if match:
-            found.append(_url_parts(match.group(2))[0])
+            found.append(_url_parts(*match.groups())[0])
     return " ".join(found).lower()
 
 
@@ -77,7 +114,7 @@ def secret_parts(urls: list[str]) -> str:
     for url in urls:
         match = _URL.match(url)
         if match:
-            userinfo, _kept, after = _url_parts(match.group(2))
+            userinfo, _kept, after = _url_parts(*match.groups())
             found += (userinfo, after)
     return urllib.parse.unquote(" ".join(found)).lower()
 

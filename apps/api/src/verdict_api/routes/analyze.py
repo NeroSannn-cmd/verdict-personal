@@ -41,6 +41,7 @@ from verdict_api.enrichment.ioc_extract import (
 )
 from verdict_api.enrichment.lolbas import detect_lolbas
 from verdict_api.enrichment.osv import enrich_cves
+from verdict_api.enrichment.redact import has_two_readings
 from verdict_api.enrichment.related import build_related_indicators
 from verdict_api.enrichment.reputation import (
     enrich_reputation,
@@ -356,7 +357,8 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
         lolbas_hits = []
 
     coverage = coverage_mod.assess(
-        data, file_type, safe_name, pe_info, ole_info, pdf_info, errors
+        data, file_type, safe_name, pe_info, ole_info, pdf_info, errors,
+        two_hosts=has_two_readings(text),
     )
     if trusted_os_binary:
         coverage = Coverage(
