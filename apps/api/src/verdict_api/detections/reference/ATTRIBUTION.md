@@ -26,8 +26,8 @@ non-permissive rule can never reach a release build.
 ## Why no Elastic
 
 `elastic/detection-rules` is licensed under the **Elastic License v2**, whose
-managed-service limitation is incompatible with redistributing the rules inside
-a hosted SaaS. We therefore vendor **no** Elastic content; the detection pack's
+managed-service limitation restricts redistributing the rules inside a service
+offered to others. We therefore vendor **no** Elastic content; the detection pack's
 Elastic (KQL/EQL) output is derived from the matched **Sigma** reference, which
 keeps it both grounded and licence-clean.
 

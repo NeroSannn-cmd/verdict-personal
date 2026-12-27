@@ -10,6 +10,7 @@ import hashlib
 import io
 import os
 
+import pytest
 from fastapi.testclient import TestClient
 
 from verdict_api.main import app
@@ -131,3 +132,18 @@ def test_analyze_sanitises_filename_in_response():
     name = r.json()["filename"]
     assert "<" not in name and ">" not in name
     assert name == "scriptalert(1)_script.txt"
+
+
+def _content_type(length: int) -> str:
+    """A well-formed media type of exactly ``length`` characters."""
+    base = f"{'a' * 64}/{'b' * 64}; c={'d' * 64}; e={'f' * 40}"
+    return base + "f" * (length - len(base))
+
+
+@pytest.mark.parametrize("length,kept", [(241, True), (255, True), (256, False)])
+def test_a_long_content_type_is_dropped_not_a_server_error(length, kept):
+    value = _content_type(length)
+    assert len(value) == length
+    r = client.post("/v1/analyze", files={"file": ("a.txt", b"words", value)})
+    assert r.status_code == 200, r.text
+    assert r.json()["content_type"] == (value if kept else None)

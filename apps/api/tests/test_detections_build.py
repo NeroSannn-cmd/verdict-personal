@@ -77,7 +77,7 @@ def _rich_iocs() -> IocBundle:
         domains=["evil.example.com", "c2-node.example.net"],
         ipv4=["203.0.113.45"],
         ipv6=["2001:db8::1"],
-        emails=["operator@kestrel-badc2.com"],
+        emails=["operator@example.com"],
         hashes=[
             "44d88612fea8a8f36de82e1278abb02f",  # md5
             "da39a3ee5e6b4b0d3255bfef95601890afd80709",  # sha1
@@ -210,7 +210,7 @@ def test_control_chars_and_dupes_are_dropped():
     pack = build_detection_pack(
         _result(
             iocs=IocBundle(
-                domains=["evil.example.com", "evil.example.com", "bad\ninject.com"]
+                domains=["evil.example.com", "evil.example.com", "bad\ninject.example.com"]
             )
         )
     )

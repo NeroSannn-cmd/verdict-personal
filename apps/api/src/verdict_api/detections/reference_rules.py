@@ -24,7 +24,7 @@ techniques; this module turns those into rules). Every emitted rule is:
 
 Elastic is the one derived format. We vendor **no** Elastic content (its
 detection-rules repo is Elastic License v2, whose managed-service restriction is
-incompatible with a hosted SaaS), so an Elastic KQL rule is *derived* from a
+a condition this project does not take on), so an Elastic KQL rule is *derived* from a
 matched Sigma reference — but **only** for the subset we can translate
 faithfully (a single ``selection`` with simple field modifiers). Anything with
 boolean ``condition`` logic (``not``/``all of``/``1 of``), ``base64offset``,

@@ -34,6 +34,13 @@ License 1.1: [geist-font-OFL-1.1.txt](third_party_licenses/geist-font-OFL-1.1.tx
 - The list of top-level domains in `enrichment/_tlds.py` is a snapshot of the
   IANA list.
 
+## Installed, not included
+
+Installing the API's dependencies downloads them under their own licences. One
+is not permissive: [oletools](https://github.com/decalage2/oletools) requires
+[pcodedmp](https://github.com/bontchev/pcodedmp), which is licensed under the
+GPL (version 3). No copy of it is in this repository.
+
 ## Not included
 
 Signature trust is checked against Microsoft's root certificate list, taken from

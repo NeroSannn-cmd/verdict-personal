@@ -21,8 +21,8 @@ commercial redistribution **with author attribution**:
 YARA references are sourced from ReversingLabs' MIT-licensed rule set and
 Neo23x0/signature-base's DRL-1.1 rule set (malware-family signatures). Elastic's
 ``detection-rules`` repo is
-**Elastic License v2**, whose managed-service restriction is incompatible with
-a hosted SaaS like Verdict — so we vendor **no** Elastic content and derive
+**Elastic License v2**, whose managed-service restriction does not fit
+redistribution under this project's terms — so we vendor **no** Elastic content and derive
 Elastic KQL/EQL output from the matched Sigma reference instead.
 
 ``ALLOWED_LICENSES`` is the allowlist. ``load_references`` refuses any index

@@ -67,6 +67,7 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB
 # Trim defensively here so a tampered multipart header can't crash schema
 # construction with a ValidationError mid-flight.
 _FILENAME_CAP = 255
+_CONTENT_TYPE_CAP = 255  # AnalysisResult.content_type max_length
 
 # Compressed formats that are never unpacked: gzip, 7-Zip, RAR, CAB, xz, bzip2.
 _ARCHIVE_MAGICS = (
@@ -93,7 +94,8 @@ def _safe_content_type(raw: str | None) -> str | None:
     raw = raw.strip()
     if not raw:
         return None
-    if not is_valid_content_type(raw):
+    # The shape check allows more than the schema's 255 characters.
+    if len(raw) > _CONTENT_TYPE_CAP or not is_valid_content_type(raw):
         logger.info("analyze: dropped malformed content_type (sanitised to None)")
         return None
     return raw
