@@ -187,5 +187,8 @@ def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
         errors.append("pdf.page_count: time limit reached")
     except Exception as e:  # noqa: BLE001
         errors.append(f"pdf.page_count: {e.__class__.__name__}")
+        # An owner password alone does not stop pypdf; this is a user password.
+        if e.__class__.__name__ == "FileNotDecryptedError":
+            errors.append("pdf: the file is password-encrypted; its contents were not checked")
 
     return info, errors

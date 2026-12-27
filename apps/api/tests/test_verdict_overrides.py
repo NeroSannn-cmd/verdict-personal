@@ -301,6 +301,7 @@ def test_the_model_is_told_about_behaviour_markers(markers, line):
     "pe.optional_header: AttributeError",
     "pe.file_header: AttributeError",
     "yara.match: TimeoutError",
+    "detect: an Office package follows other data in this file; Office analysis was not run",
 ])
 def test_unmeasured_evidence_is_not_cleared(make_pe, error):
     result = _result(pe=make_pe()).model_copy(update={"errors": [error]})
@@ -311,7 +312,6 @@ def test_unmeasured_evidence_is_not_cleared(make_pe, error):
 @pytest.mark.parametrize("error", [
     "pe.exports: PEFormatError",  # exports are not evidence either way
     "ioc_extract: urls cut to 64 of 70",
-    "detect: an Office package follows other data in this file; Office analysis was not run",
 ])
 def test_an_unrelated_error_does_not_stop_the_clamp(error):
     result = _result(pe=_tier1_pe()).model_copy(update={"errors": [error]})

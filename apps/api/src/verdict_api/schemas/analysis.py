@@ -176,6 +176,8 @@ class OleInfo(BaseModel):
     external_relationships: list[str] = Field(default_factory=list)
     # Those of them that can load or run content: every type but a hyperlink.
     external_loading: list[str] = Field(default_factory=list)
+    # Password-protected: the contents, macros included, were not checked.
+    encrypted: bool = False
 
 
 class PdfInfo(BaseModel):

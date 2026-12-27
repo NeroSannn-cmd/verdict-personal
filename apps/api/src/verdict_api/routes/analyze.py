@@ -68,6 +68,12 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MiB
 # construction with a ValidationError mid-flight.
 _FILENAME_CAP = 255
 
+# Compressed formats that are never unpacked: gzip, 7-Zip, RAR, CAB, xz, bzip2.
+_ARCHIVE_MAGICS = (
+    b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"MSCF\0\0\0\0",
+    b"\xfd7zXZ\0", b"BZh",
+)
+
 
 # --------------------------------------------------------------------------- #
 # Helpers                                                                     #
@@ -166,7 +172,8 @@ def _run_extractors(
       - pe                → pe.analyze
       - ole / ooxml       → office.analyze (handles both)
       - pdf               → pdf.analyze
-      - macho/elf/zip/script/text/unknown → no per-type extractor
+      - macho/elf/script/text/unknown → no per-type extractor
+      - zip and other archives → never unpacked, which ``errors`` says
 
     Strings + YARA + IOC always run.
     """
@@ -195,6 +202,10 @@ def _run_extractors(
             errors.extend(ext_errs)
         except Exception as e:  # noqa: BLE001
             errors.append(f"pdf: {e.__class__.__name__}")
+    elif detected == "zip":
+        errors.append("zip: the files inside this archive were not unpacked or analysed")
+    elif detected == "unknown" and data.startswith(_ARCHIVE_MAGICS):
+        errors.append("archive: this compressed file was not unpacked or analysed")
 
     # Strings — always.
     try:
@@ -245,6 +256,7 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             file_type = detect_mod.detect(data, detect_notes)
         except Exception as e:  # noqa: BLE001
             logger.warning("analyze: detect raised: %s", e.__class__.__name__)
+            detect_notes.append(f"detect: {e.__class__.__name__}")
             file_type = FileType(
                 detected="unknown",
                 magic_hex=data[:16].hex() if data else "",

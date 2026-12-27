@@ -18,6 +18,9 @@ export interface FindingGroup {
 
 type Findable = Pick<AnalysisResult, "errors" | "yara_hits" | "pe" | "ole" | "pdf" | "behavior_markers">;
 
+// Errors after which an Office file may hold macros that were not seen.
+const MACROS_UNCHECKED = ["office:", "office.detect_vba_macros", "office.extract_macros", "detect:"];
+
 // The API's threshold for a packed or encrypted section.
 const HIGH_ENTROPY = 7;
 
@@ -64,8 +67,8 @@ function officeGroup({ ole, errors }: Findable): FindingGroup[] {
   const count = ole.macro_count ?? 0;
   const macros = ole.has_macros
     ? `${count} module${count === 1 ? "" : "s"}`
-    : errors.some((e) => e.startsWith("office"))
-      ? "none read; see the analysis warnings"
+    : ole.encrypted || errors.some((e) => MACROS_UNCHECKED.some((p) => e.startsWith(p)))
+      ? "not checked; see the analysis warnings"
       : "none found";
   return [
     {

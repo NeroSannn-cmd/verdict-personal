@@ -52,10 +52,23 @@ test("Office macros and external targets are named", () => {
   assert.match(shown, /http:\/\/example\.com\/t\.dotm/);
 });
 
+test("an encrypted or partly read Office file is not said to have no macros", () => {
+  for (const report of [
+    { errors: [], ole: { has_macros: false, encrypted: true } },
+    { errors: ["office.extract_macros: ValueError"], ole: { has_macros: false } },
+    { errors: ["detect: the ZIP directory could not be read"], ole: { has_macros: false } },
+  ]) {
+    assert.match(text(report), /Macros: not checked/);
+  }
+  // A capped list of links says nothing about macros.
+  const links = { errors: ["office.rels: more than 32 external targets"], ole: { has_macros: false } };
+  assert.match(text(links), /Macros: none found/);
+});
+
 test("an unread Office file is not said to have no macros", () => {
   assert.match(text({ errors: [], ole: { has_macros: false } }), /Macros: none found/);
   const unread = text({ errors: ["office: embedded macro parts too large; macro scan skipped"], ole: { has_macros: false } });
-  assert.match(unread, /Macros: none read; see the analysis warnings/);
+  assert.match(unread, /Macros: not checked; see the analysis warnings/);
   assert.doesNotMatch(unread, /none found/);
 });
 

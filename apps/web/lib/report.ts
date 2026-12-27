@@ -83,6 +83,7 @@ export interface OleInfo {
   autoexec_triggers?: string[];
   suspicious_patterns?: string[];
   external_relationships?: string[];
+  encrypted?: boolean;
 }
 
 export interface PdfInfo {

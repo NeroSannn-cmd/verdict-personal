@@ -46,7 +46,7 @@ import zipfile
 from collections.abc import Iterator
 from typing import Any
 
-from verdict_api.analyzers import _olevba_limits
+from verdict_api.analyzers import _olevba_limits, ole_checks
 from verdict_api.schemas.analysis import OleInfo
 
 logger = logging.getLogger("verdict.analyzers.office")
@@ -174,9 +174,37 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
         f"office: resource limit, {note}; the macro scan is incomplete"
         for note in sorted(budget.notes)
     )
-    if not parsed and not info.external_relationships:
+    if data.startswith(_OLE_MAGIC):
+        ole_checks.inspect(data, info, errors)
+    if info.encrypted:
+        errors.append(
+            "office: the file is password-encrypted; its contents and any macros "
+            "were not checked"
+        )
+    # olevba skips a damaged VBA project without raising.
+    if (
+        info.macro_count == 0
+        and (info.has_macros or _has_vba_part(data))
+        and not any(e.startswith(_MACRO_ERRORS) for e in errors)
+    ):
+        errors.append("office: a VBA project is present but no macro could be read")
+    if not parsed and not info.external_relationships and not info.encrypted:
         return None, errors
     return info, errors
+
+
+_MACRO_ERRORS = ("office:", "office.detect_vba_macros:", "office.extract_macros:")
+
+
+def _has_vba_part(data: bytes) -> bool:
+    """True if a ZIP-based document lists a VBA project."""
+    if data[:2] != b"PK":
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            return any(n.lower().endswith("vbaproject.bin") for n in zf.namelist())
+    except Exception:  # noqa: BLE001 - reported by the scans above
+        return False
 
 
 def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:

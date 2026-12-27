@@ -195,7 +195,8 @@ _TRIAGE_HARD_RULES = (
     "in loading_external_relationships) AND no "
     "YARA hits AND no malware-context IOC AND no reputation source calls "
     "anything malicious — verdict MUST be 'clean'. IOCs alone without "
-    "execution context do not justify 'suspicious'.\n"
+    "execution context do not justify 'suspicious'. (Not when "
+    "analysis_incomplete=true: rule 1c.)\n"
     "  1b. loading_external_relationships lists targets Office fetches by itself "
     "(attachedTemplate, oleObject, frame and the like), which can bring in "
     "macros or run code. Any entry is a STRONG static red flag: the file is NOT "
@@ -221,6 +222,10 @@ _TRIAGE_HARD_RULES = (
     "(is_driver=true) carrying ANY suspicious kernel import is at least "
     "'suspicious' and, with a second signal (packing, impersonation, a LOLBAS "
     "TTP, or a YARA hit), 'likely_malicious'.\n"
+    "  1c. analysis_incomplete=true means part of the file was not read "
+    "(encrypted, a scan skipped or failed, an archive not unpacked). Finding "
+    "nothing then means nothing: NEVER output 'clean'. Say 'unknown', unless "
+    "what was read justifies more.\n"
     "  2. IOCs with context='contact' contribute ZERO to the suspicion score. "
     "A document containing the uploader's own contact info OR an external "
     "party's business contact details is not, by virtue of that, malicious. "
@@ -614,14 +619,44 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     return None
 
 
-# Errors after which evidence may be missing, so its absence means nothing.
-_UNMEASURED_ERRORS = (
-    "pe.file_header:", "pe.optional_header:", "pe.sections:", "pe.imports:", "yara.match:",
+# The errors that leave nothing of the file unread: a list in the report was
+# capped, a signature was not checked (which grants no trust), exports (not
+# used as evidence) did not parse, or YARA is not installed. Every other error
+# means evidence may be missing, so its absence
+# means nothing. A new error is therefore counted until it is listed here.
+_NOTHING_UNREAD = (
+    "strings: list cut", "office.rels: more than", "office.rels: a long external target",
+    "pdf.page_count_capped", "pe.exports:", "pe.signed:", "pe.verify:", "yara: import failed",
+    "yara: rules dir", "yara: no .yar", "yara: compile failed", "yara: not loaded",
 )
 
 
+def _unread_part(result: AnalysisResult) -> str | None:
+    """The first error that says part of the file was not read, else None."""
+    for error in result.errors:
+        capped = error.startswith("ioc_extract: ") and " cut to " in error
+        if not capped and not error.startswith(_NOTHING_UNREAD):
+            return error
+    return None
+
+
 def _analysis_incomplete(result: AnalysisResult) -> bool:
-    return any(e.startswith(_UNMEASURED_ERRORS) for e in result.errors)
+    return _unread_part(result) is not None
+
+
+def _clamp_for_unread_file(
+    result: AnalysisResult,
+    label: VerdictLabel,
+    confidence: float,
+    summary: str,
+) -> tuple[VerdictLabel, float, str]:
+    """A file that was not read in full is never 'clean', whatever the model
+    said. Runs after every other clamp."""
+    reason = _unread_part(result)
+    if label != "clean" or reason is None:
+        return label, confidence, summary
+    note = f"Not called clean: part of this file was not checked ({reason})."
+    return "unknown", 0.0, f"{note} Model summary: {summary}"[:4000]
 
 
 def _contrary_static_evidence(result: AnalysisResult) -> str | None:
@@ -762,6 +797,10 @@ def _decisive_signals(result: AnalysisResult, label: str) -> list[str]:
 
     if _file_hash_known_bad(result):
         signals.append("curated CTI hash match (known-bad, ground truth)")
+
+    unread = _unread_part(result)
+    if unread is not None:
+        signals.append(f"analysis incomplete: {unread}")
 
     pe = result.pe
     if pe is not None and pe.signature_verified and pe.publisher_trusted:
@@ -1174,6 +1213,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
             f"has_macros={ole.has_macros} macro_count={ole.macro_count} "
             f"autoexec_triggers={ole.autoexec_triggers[:10]} "
             f"suspicious_patterns={ole.suspicious_patterns[:10]} "
+            f"encrypted={ole.encrypted} "
             f"loading_external_relationships={ole.external_loading[:5]} "
             f"external_relationships={ole.external_relationships[:5]}"
         )
@@ -1620,6 +1660,8 @@ async def run_analyze_chain(
     exoneration_clamped = clamped_label != label
     label, confidence, summary = clamped_label, clamped_conf, clamped_summary
     label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
+    # Last, so that no clamp above can set 'clean' on a partly read file.
+    label, confidence, summary = _clamp_for_unread_file(result, label, confidence, summary)
 
     # Gate-1: don't enrich/report for clean or unknown.
     if label not in ("likely_malicious", "suspicious"):
