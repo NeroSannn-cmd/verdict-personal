@@ -272,6 +272,9 @@ class LlmVerdict(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     summary: str = Field(..., max_length=4000)            # one-paragraph TL;DR
     report_markdown: str | None = None                     # Sonnet long-form
+    # The model's own summary, when the code set a different label: the summary
+    # above is then the code's.
+    model_commentary: str | None = Field(None, max_length=4000)
     model: str | None = None                               # Sonnet model id
     latency_ms: int | None = None
     cost_usd: float | None = None

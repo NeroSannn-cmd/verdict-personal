@@ -1107,7 +1107,8 @@ def test_verified_publisher_clamps_malicious_to_clean(installed_client):
     """The SteamSetup.exe fix end-to-end: even if the model returns
     likely_malicious 0.95 on a community reputation hit, a verified +
     trusted-publisher signature deterministically clamps the verdict down to
-    clean/low — and the downgrade then skips the enrichment/Sonnet spend."""
+    low, and the downgrade then skips the enrichment/Sonnet spend. The pulse
+    still stops 'clean', so the answer is 'unknown'."""
     client = installed_client([
         json.dumps({
             "label": "likely_malicious",
@@ -1127,13 +1128,10 @@ def test_verified_publisher_clamps_malicious_to_clean(installed_client):
         _result(pe=_signed_steam_pe(), ioc_reputation=[rep])
     ))
     assert verdict is not None
-    assert verdict.label == "clean"
+    assert verdict.label == "unknown"
     assert verdict.confidence <= 0.3
     assert verdict.report_markdown is None  # downgrade skips the Sonnet report
-    assert any(
-        "trusted-publisher exoneration applied" in s
-        for s in verdict.decisive_signals
-    )
+    assert "signature accepted, but the file is not called clean" in verdict.decisive_signals
     # Only the triage call ran — clamp → clean → Gate-1 stops the chain.
     assert len(client.messages.calls) == 1
 

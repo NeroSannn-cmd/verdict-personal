@@ -51,6 +51,7 @@ from verdict_api.schemas.analysis import (
     AnalysisResult,
     IocBundle,
     LlmVerdict,
+    PeInfo,
     VerdictLabel,
 )
 
@@ -319,8 +320,9 @@ _TRIAGE_HARD_RULES = (
     "'clean' with HIGH confidence (~0.8). The verified signature is the positive "
     "evidence that makes 'clean' correct; do NOT output 'suspicious' merely "
     "because it is a native executable. A lone advisory OSINT pulse on its own "
-    "hash does NOT block 'clean' (community feeds false-positive on real signed "
-    "installers).\n"
+    "hash does not make it 'suspicious' (community feeds false-positive on real "
+    "signed installers); any reputation source calling something malicious makes "
+    "the answer 'unknown' rather than 'clean'.\n"
     "    - If there IS contrary static evidence, the signature does NOT make the "
     "file 'clean': it proves who signed the bytes, not what they do. Judge the "
     "evidence. A packed section, a lolbas entry, a behaviour marker, a driver "
@@ -533,8 +535,23 @@ def _file_hash_known_bad(result: AnalysisResult) -> bool:
     return False
 
 
+_COMMENTARY_HEADING = "Model commentary (may be influenced by the file)"
+
 # A fixed label: it goes into the prompt outside the untrusted wrapper.
 _LOADS_EXTERNAL = "external relationship that loads content"
+
+
+_ALLOCATORS = frozenset({"virtualalloc", "virtualallocex", "ntallocatevirtualmemory"})
+_REMOTE_EXEC = frozenset({
+    "createremotethread", "createremotethreadex", "ntcreatethreadex",
+    "rtlcreateuserthread", "queueuserapc", "setthreadcontext", "writeprocessmemory",
+})
+
+
+def _injection_pair(pe: PeInfo) -> bool:
+    """An allocator and a remote-thread or remote-write primitive together."""
+    names = _import_names(pe.suspicious_imports)
+    return bool(names & _ALLOCATORS and names & _REMOTE_EXEC)
 
 
 def _static_red_flag(result: AnalysisResult) -> str | None:
@@ -553,15 +570,7 @@ def _static_red_flag(result: AnalysisResult) -> str | None:
         return f"YARA: {result.yara_hits[0].rule}"
     pe = result.pe
     if pe is not None:
-        susp = _import_names(pe.suspicious_imports)
-        # Classic injection pair: an allocator + a remote-thread/exec primitive.
-        alloc = {"virtualalloc", "virtualallocex", "ntallocatevirtualmemory"}
-        exec_prim = {
-            "createremotethread", "createremotethreadex",
-            "ntcreatethreadex", "rtlcreateuserthread", "queueuserapc",
-            "setthreadcontext", "writeprocessmemory",
-        }
-        if susp & alloc and susp & exec_prim:
+        if _injection_pair(pe):
             return "suspicious import pair (alloc + remote-exec)"
         entropies = [float(s.get("entropy") or 0.0) for s in (pe.sections or [])]
         if entropies and max(entropies) >= 7.0:
@@ -597,16 +606,8 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     if result.yara_hits:
         return f"YARA: {result.yara_hits[0].rule}"
     pe = result.pe
-    if pe is not None:
-        susp = _import_names(pe.suspicious_imports)
-        alloc = {"virtualalloc", "virtualallocex", "ntallocatevirtualmemory"}
-        exec_prim = {
-            "createremotethread", "createremotethreadex",
-            "ntcreatethreadex", "rtlcreateuserthread", "queueuserapc",
-            "setthreadcontext", "writeprocessmemory",
-        }
-        if susp & alloc and susp & exec_prim:
-            return "suspicious import pair (alloc + remote-exec)"
+    if pe is not None and _injection_pair(pe):
+        return "suspicious import pair (alloc + remote-exec)"
     ole = result.ole
     if ole is not None and ole.has_macros and ole.autoexec_triggers:
         return f"OLE macro auto-exec ({ole.autoexec_triggers[0]})"
@@ -729,6 +730,133 @@ def _clamp_for_community_only(
         "curated hit or static red flag cannot convict]"
     )
     return "suspicious", min(confidence, 0.5), (summary + note)[:4000]
+
+
+# A YARA hit of these severities sets a floor. A rule that states none counts.
+_FLOOR_SEVERITIES = frozenset({"med", "medium", "high", "critical"})
+# Says an executable sits inside the file, which is normal inside a container.
+_EMBEDDED_PROGRAM_RULE = "MZ_Embedded_In_Document"
+_RANK = {"unknown": 0, "clean": 0, "suspicious": 1, "likely_malicious": 2}
+
+
+def _is_container(result: AnalysisResult) -> bool:
+    """A ZIP, another archive, or an OLE file that is not an Office document."""
+    return result.file_type.detected == "zip" or any(
+        e.startswith("archive: ")
+        or "not a Word, Excel or PowerPoint document" in e
+        for e in result.errors
+    )
+
+
+def _impersonated_name(result: AnalysisResult) -> str | None:
+    """The system program this file is named after, if it carries suspicious
+    imports and no signature from a trusted root."""
+    pe = result.pe
+    if pe is None or not pe.suspicious_imports:
+        return None
+    if _reputably_signed(result) or _publisher_exonerated(result):
+        return None
+    return known_good.matches_system_binary_name(result.filename)
+
+
+def _floor_evidence(result: AnalysisResult) -> list[str]:
+    """Evidence that puts a file at 'suspicious' or above, whatever the model
+    said. Fixed words and rule names only, never the file's own text."""
+    reasons = [
+        f"YARA rule {h.rule}"
+        for h in result.yara_hits
+        if h.meta.get("severity", "med").lower() in _FLOOR_SEVERITIES
+        and not (h.rule == _EMBEDDED_PROGRAM_RULE and _is_container(result))
+    ]
+    pe, ole, pdf = result.pe, result.ole, result.pdf
+    if pe is not None and _injection_pair(pe):
+        reasons.append("imports used to inject code into another process")
+    if ole is not None and ole.has_macros and ole.autoexec_triggers:
+        reasons.append("a macro that runs by itself")
+    if ole is not None and ole.external_loading:
+        reasons.append("content loaded from outside the file")
+    # Parsed objects only: a byte search hits compressed data by chance.
+    if pdf is not None and pdf.walked:
+        if pdf.has_launch_actions:
+            reasons.append("a PDF action that starts a program")
+        if pdf.has_javascript and pdf.has_auto_action:
+            reasons.append("PDF JavaScript with an action that can run by itself")
+    own = _own_digests(result)
+    sources = {
+        r.source for r in result.ioc_reputation
+        if r.malicious and r.source_trust != "curated" and r.value.lower() in own
+    }
+    if len(sources) >= 2:
+        reasons.append("two community sources report this file's hash")
+    if name := _impersonated_name(result):
+        reasons.append(f"the name of the system program {name} on another file")
+    return reasons
+
+
+def _reputation_malicious(result: AnalysisResult) -> bool:
+    return any(r.malicious for r in result.ioc_reputation)
+
+
+def _any_signal(result: AnalysisResult) -> bool:
+    """Anything in the file, or known about it, that could support the strongest
+    label. A gap in the analysis is not a signal."""
+    pe, ole = result.pe, result.ole
+    return bool(
+        result.yara_hits
+        or result.cti_hits
+        or result.lolbas_hits
+        or result.behavior_markers
+        or _reputation_malicious(result)
+        or _floor_evidence(result)
+        or _static_red_flag(result) is not None
+        or (ole is not None and (ole.suspicious_patterns or ole.has_xlm))
+        or (pe is not None and (
+            pe.is_driver
+            or _import_names(pe.suspicious_imports) & pe_mod._SUSPICIOUS_KERNEL_IMPORTS
+        ))
+    )
+
+
+def _bound_by_evidence(
+    result: AnalysisResult, label: VerdictLabel, confidence: float
+) -> tuple[VerdictLabel, float, str | None]:
+    """The last word on the label: the model may raise severity, but not go below
+    what the evidence shows, nor reach 'likely_malicious' on nothing at all.
+    The third value says why, when the label changed."""
+    if _file_hash_known_bad(result):
+        floor, reasons = "likely_malicious", ["a curated match on this file's own hash"]
+        least = 0.9
+    else:
+        floor, reasons = "suspicious", _floor_evidence(result)
+        least = 0.5
+    if reasons and _RANK[label] < _RANK[floor]:
+        why = f"Set by code, not the model: {'; '.join(reasons[:6])}."
+        return floor, max(confidence, least), why
+    if label == "likely_malicious" and not _any_signal(result):
+        why = (
+            "Set by code, not the model: nothing found in the file or by "
+            "reputation supports more than suspicious."
+        )
+        return "suspicious", min(confidence, 0.5), why
+    if label == "clean" and (
+        _reputation_malicious(result) or _contrary_static_evidence(result) is not None
+    ):
+        evidence = _contrary_static_evidence(result) or "a reputation source"
+        return "unknown", 0.0, f"Not called clean: {evidence}."
+    return label, confidence, None
+
+
+def _floored_without_model(result: AnalysisResult, verdict: LlmVerdict) -> LlmVerdict:
+    """Apply the floor when the model gave no usable label."""
+    label, confidence, why = _bound_by_evidence(result, verdict.label, verdict.confidence)
+    if why is None:
+        return verdict
+    return verdict.model_copy(update={
+        "label": label,
+        "confidence": confidence,
+        "summary": f"{why} {verdict.summary}"[:4000],
+        "decisive_signals": _decisive_signals(result, label),
+    })
 
 
 def _publisher_exonerated(result: AnalysisResult) -> bool:
@@ -1023,6 +1151,7 @@ def _make_verdict(
     latency_ms: int,
     cost_usd: float,
     clamped: bool,
+    commentary: str | None = None,
 ) -> LlmVerdict:
     """Build the final LlmVerdict with deterministic signal attribution (P2 #12).
 
@@ -1037,7 +1166,9 @@ def _make_verdict(
         # Surface which signed-software clamp fired as the first, load-bearing
         # signal. Clearing to clean and capping at suspicious are materially
         # different audit facts.
-        if label != "clean":
+        if label == "unknown":
+            signals.insert(0, "signature accepted, but the file is not called clean")
+        elif label != "clean":
             if _publisher_exonerated(result):
                 note = "trusted-publisher soft cap applied (\u2192 suspicious)"
             else:
@@ -1081,6 +1212,7 @@ def _make_verdict(
         latency_ms=latency_ms,
         cost_usd=cost_usd,
         decisive_signals=signals,
+        model_commentary=commentary,
     )
 
 
@@ -1633,7 +1765,7 @@ async def run_analyze_chain(
 
     # Skip-3: extractors found nothing. Don't burn tokens classifying air.
     if _extraction_is_empty(result):
-        return LlmVerdict(
+        return _floored_without_model(result, LlmVerdict(
             label="unknown",
             confidence=0.0,
             summary=(
@@ -1644,7 +1776,7 @@ async def run_analyze_chain(
             model=None,
             latency_ms=0,
             cost_usd=0.0,
-        )
+        ))
 
     total_latency_ms = 0
     total_cost_cents = 0
@@ -1675,7 +1807,7 @@ async def run_analyze_chain(
     except Exception as e:  # noqa: BLE001 — failure is in-scope for this chain
         latency_ms = int((time.monotonic() - t0) * 1000)
         logger.warning("analyze_chain: triage failed: %s", e.__class__.__name__)
-        return LlmVerdict(
+        return _floored_without_model(result, LlmVerdict(
             label="unknown",
             confidence=0.0,
             summary=f"LLM chain failed at triage ({e.__class__.__name__}).",
@@ -1683,7 +1815,7 @@ async def run_analyze_chain(
             model=_HAIKU_MODEL,
             latency_ms=latency_ms,
             cost_usd=0.0,
-        )
+        ))
 
     step_latency = int((time.monotonic() - t0) * 1000)
     total_latency_ms += step_latency
@@ -1692,7 +1824,7 @@ async def run_analyze_chain(
 
     parsed = _parse_triage(_extract_text(triage_resp))
     if parsed is None:
-        return LlmVerdict(
+        return _floored_without_model(result, LlmVerdict(
             label="unknown",
             confidence=0.0,
             summary="Triage parse error: model returned non-JSON or wrong shape.",
@@ -1700,8 +1832,10 @@ async def run_analyze_chain(
             model=_HAIKU_MODEL,
             latency_ms=total_latency_ms,
             cost_usd=round(total_cost_cents / 100.0, 6),
-        )
+        ))
     label, confidence, summary = parsed
+    model_label, model_summary = label, summary
+    why: str | None = None  # why the code's label differs from the model's
 
     # Deterministic trusted-publisher exoneration clamp (P1 #6 — defense in
     # depth). Applied BEFORE every downstream gate so a would-be malicious model
@@ -1709,15 +1843,33 @@ async def run_analyze_chain(
     # clean/low here, regardless of what the model said — and the downgrade then
     # correctly skips the enrichment/Sonnet spend at Gate-1. The one override
     # (curated-CTI known-bad on the exact hash) is honoured inside the clamp.
-    clamped_label, clamped_conf, clamped_summary = _clamp_for_signed_software(
+    clamped_label, confidence, _ = _clamp_for_signed_software(
         result, label, confidence, summary
     )
     exoneration_clamped = clamped_label != label
-    label, confidence, summary = clamped_label, clamped_conf, clamped_summary
-    label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
-    # Last, so that no clamp above can set 'clean' on a partly read file or one
-    # that loads external content.
-    label, confidence, summary = _clamp_unless_complete(result, label, confidence, summary)
+    if exoneration_clamped:
+        label = clamped_label
+        why = (
+            "Set by code, not the model: the signature verifies to a trusted root "
+            + ("and nothing in the file speaks against it." if label == "clean"
+               else "and there is no strong evidence in the file.")
+        )
+    capped, confidence, _ = _clamp_for_community_only(result, label, confidence, summary)
+    if capped != label:
+        label = capped
+        why = "Set by code, not the model: one community source alone cannot convict."
+    # No clamp above may set 'clean' on a file that was not checked in full.
+    gated, confidence, _ = _clamp_unless_complete(result, label, confidence, summary)
+    if gated != label:
+        label = gated
+        why = f"Not called clean: {_why_not_clean(result)}."
+    label, confidence, bound = _bound_by_evidence(result, label, confidence)
+    why = bound or why
+    # When the code overrules the model, the headline is the code's sentence and
+    # the model's words are kept apart.
+    commentary: str | None = None
+    if label != model_label:
+        summary, commentary = why or "Set by code, not the model.", model_summary
 
     # Gate-1: don't enrich/report for clean or unknown.
     if label not in ("likely_malicious", "suspicious"):
@@ -1731,6 +1883,7 @@ async def run_analyze_chain(
             latency_ms=total_latency_ms,
             cost_usd=round(total_cost_cents / 100.0, 6),
             clamped=exoneration_clamped,
+            commentary=commentary,
         )
 
     # Gate-2: enrichment only if there's signal worth enriching.
@@ -1850,17 +2003,22 @@ async def run_analyze_chain(
         # last_model_used stays as Haiku — the report call burned but produced
         # nothing usable, so surface the prose-step model as None below.
 
+    if commentary is not None:
+        commentary = f"{commentary} {enrichment_text or ''}".strip()[:4000]
+        if report_md:
+            report_md = f"## {_COMMENTARY_HEADING}\n\n{report_md}"
+    elif enrichment_text:
+        summary = f"{summary} {enrichment_text}".strip()[:4000]
+
     return _make_verdict(
         result,
         label=label,
         confidence=confidence,
-        summary=(
-            f"{summary} {enrichment_text}".strip()
-            if enrichment_text else summary
-        )[:4000],
+        summary=summary,
         report_markdown=report_md,
         model=last_model_used,
         latency_ms=total_latency_ms,
         cost_usd=round(total_cost_cents / 100.0, 6),
         clamped=exoneration_clamped,
+        commentary=commentary,
     )

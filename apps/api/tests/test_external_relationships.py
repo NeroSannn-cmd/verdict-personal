@@ -109,7 +109,7 @@ def test_the_prompt_names_the_loading_targets_and_the_rule():
 
 
 @pytest.mark.parametrize("rels,said,expected", [
-    ([_rel("attachedTemplate")], "clean", "unknown"),
+    ([_rel("attachedTemplate")], "clean", "suspicious"),
     ([_rel("attachedTemplate")], "suspicious", "suspicious"),
     ([_rel("hyperlink")], "clean", "clean"),
     ([_rel("attachedTemplate", "C:\\Templates\\Report.dotx")], "clean", "clean"),
@@ -124,7 +124,7 @@ async def test_the_model_cannot_call_a_loading_document_clean(
     assert result.errors == []
     verdict = await chain_mod.run_analyze_chain(result)
     assert verdict.label == expected
-    if expected == "unknown":
-        assert verdict.confidence == 0.0
-        assert verdict.summary.startswith("Not called clean")
+    if said == "clean" and expected == "suspicious":
+        assert verdict.summary.startswith("Set by code")
+        assert verdict.model_commentary.startswith("s")
         assert chain_mod._LOADS_EXTERNAL in verdict.decisive_signals
