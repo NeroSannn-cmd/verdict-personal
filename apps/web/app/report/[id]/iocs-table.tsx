@@ -438,6 +438,8 @@ export function IocsTable({ iocs }: IocsTableProps): React.JSX.Element {
                     padding: "0.2rem 0.55rem",
                     fontSize: "0.75rem",
                     cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    overflowWrap: "normal",
                     fontFamily:
                       "var(--font-geist-mono), ui-monospace, monospace",
                   }}

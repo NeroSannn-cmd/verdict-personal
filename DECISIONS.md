@@ -81,6 +81,8 @@
 | 2026-12-27 | Scan a UTF-16 file with a byte order mark twice, raw and as the UTF-8 it decodes to; rule files unchanged | Add `wide` to every string | That edits detection logic, and `wide` misses regex and big-endian cases. Cost: such a file is scanned twice |
 | 2026-12-27 | A refused chunked body over the limit is answered 413, and any number of byte order marks or format characters are skipped before the markup check | Answer 503 for both | It was a 500, and two marks hid markup |
 | 2026-12-27 | Never call a PDF or Office file `clean` (owner's choice; removes the Office part scan, the Word field list and the formula list) | Keep closing parser gaps | Clearing one means reading it exactly as Adobe or Office does, and each attack round found another gap. Cost: the app never clears a document |
+| 2026-12-27 | An OTX or URLhaus listing of a domain or address is not `malicious`; exact URLs and file hashes, ThreatFox and AbuseIPDB count as before | Allow-list popular domains | A plain file naming `example.com` read `suspicious`. An allow-list is never complete. Cost: a bad domain known only to these two feeds no longer raises the label by itself |
+| 2026-12-27 | Report model `claude-opus-5-6` at low effort with server-side refusal fallback (replaces `claude-sonnet-4-5`, which returned NotFound) | `claude-sonnet-5-6` (half the price) | The owner asked for a good model for the analysis. `REPORT_MODEL` changes it |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
