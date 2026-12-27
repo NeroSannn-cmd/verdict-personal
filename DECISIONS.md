@@ -70,6 +70,12 @@
 | 2026-12-27 | Parse each upload in a spawned process with a 60 s deadline and a 1.5 GB cap; two run, four wait, then 503 (replaces the 2026-12-25 worker threads) | Keep threads and more limits | A thread cannot be stopped. Cost: about 0.8 s more per upload on Windows. It is not a sandbox. The owner has not yet confirmed this reversal |
 | 2026-12-27 | Strip URL userinfo, query and fragment and email local parts from prompts and rules; no email address in rules. Rule conditions are otherwise unchanged | Also change which indicators are eligible and how they match | Those are detection logic, which is the owner's to write or approve |
 | 2026-12-27 | When code changes the label, the summary is a code sentence and the model's words are kept apart as commentary | Append a note to the model's summary | Injected text stayed the headline |
+| 2026-12-27 | Follow every PDF reference; allow only actions that move within the file or wait for a click, and a list of annotation kinds | List the dangerous actions; read only listed objects | Unlisted objects and new action names were cleared. Cost: PDFs with forms that submit, media or odd annotations read `unknown` |
+| 2026-12-27 | The code's PDF floor rests on parsed actions, even when other objects could not be read; an action that reaches out by itself sets it | Ignore all PDF facts unless the walk was complete | One null or damaged object removed the floor. Cost: a PDF that opens a web page by itself reads `suspicious` |
+| 2026-12-27 | An Office part is judged by its root element, a main document is required, SVG is not read, and field marks must be in Word's namespace | Trust the part name; drop namespaces | Data connections and shadowed attributes were cleared. Cost: a part kind not on the list reads `unknown` |
+| 2026-12-27 | Masking part of a URL in a text file makes it not `clean`; masking an email local part does not | Treat both as omissions, or neither | A URL can lose any text; a local part has no spaces or punctuation. Cost: a text with a query string reads `unknown` |
+| 2026-12-27 | The embedded-program exemption needs a ZIP, tar, ISO or non-Office OLE by shape | Any archive mark | A mark written into another file switched the floor off |
+| 2026-12-27 | A refused upload's body is read and dropped before the 503 | Reply at once | Behind the web proxy the reply was lost as a network error |
 
 ## Dependencies (2026-12-25)
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
