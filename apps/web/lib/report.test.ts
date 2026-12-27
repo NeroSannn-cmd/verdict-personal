@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { errorMessage, isAnalysisId, iocRows, safeHttps, verdictLabel } from "./report.ts";
+import { errorMessage, isAnalysisId, iocRows, safeHttps, verdictLabel, yaraSha256 } from "./report.ts";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5f6a7b8c9d";
 
@@ -50,4 +50,12 @@ test("indicator rows carry descriptions and reputation, looked up safely", () =>
   // A value that names an Object property must not pick up a function.
   assert.equal(rows[1]?.description, undefined);
   assert.equal(rows[2]?.description, "a URL");
+});
+
+test("a file named with 64 hex characters is not shown as the rule's hash", () => {
+  const name = "a".repeat(64);
+  const rule = `        description = "Auto-generated for ${name}"\n        sha256 = "${"b".repeat(64)}"\n`;
+  assert.equal(yaraSha256(rule), "b".repeat(64));
+  assert.equal(yaraSha256(`        description = "${name}"\n`), undefined);
+  assert.equal(yaraSha256(`        sha256 = "${"b".repeat(63)}"\n`), undefined);
 });

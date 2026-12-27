@@ -139,6 +139,12 @@ export function isAnalysisId(value: unknown): value is string {
   return typeof value === "string" && ANALYSIS_ID.test(value);
 }
 
+/** The hash a YARA rule pins, read from its own line: a file named with 64 hex
+ * characters appears in the rule too. */
+export function yaraSha256(content: string): string | undefined {
+  return content.match(/^\s*sha256 = "([a-f0-9]{64})"$/m)?.[1];
+}
+
 export function verdictLabel(verdict: { label: string } | null): string {
   return verdict ? verdict.label.replace(/_/g, " ") : "no verdict";
 }

@@ -4,6 +4,8 @@
 // Pure functions over data already in the rule; a malformed rule body gives no
 // extra detail, never an error.
 
+import { yaraSha256 } from "../../../lib/report";
+
 export type RuleFormat = "yara" | "sigma" | "spl" | "kql" | "sentinel";
 
 interface FormatExplainer {
@@ -248,7 +250,7 @@ export function summarizeTriggers(format: string, content: string): string[] {
     if (format === "yara") {
       // A YARA hash rule pins hash.sha256(...) == "<hex>"; string rules list
       // $x = "literal". Surface a couple of each so the reader sees the anchor.
-      const firstHash = (content.match(/\b[a-fA-F0-9]{64}\b/) ?? [])[0];
+      const firstHash = yaraSha256(content);
       if (firstHash) {
         out.push(`File whose SHA-256 is ${shorten(firstHash)}`);
       }

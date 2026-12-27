@@ -1524,13 +1524,18 @@ def _parse_triage(text: str) -> tuple[VerdictLabel, float, str] | None:
     summary = obj.get("summary", "")
     if not isinstance(summary, str):
         return None
-    summary = summary[:4000]
+    summary = _encodable(summary)[:4000]
 
     return label, confidence, summary  # type: ignore[return-value]
 
 
+def _encodable(text: str) -> str:
+    """A lone surrogate, which JSON can carry, cannot be stored or sent."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def _extract_text(resp: Any) -> str:
-    return "".join(getattr(b, "text", "") for b in (resp.content or [])).strip()
+    return _encodable("".join(getattr(b, "text", "") for b in (resp.content or []))).strip()
 
 
 def _resp_cost_cents(model: str, resp: Any) -> int:

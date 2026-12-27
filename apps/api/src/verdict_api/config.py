@@ -5,10 +5,18 @@ from dotenv import load_dotenv
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Load .env into os.environ *with override* before Settings is constructed.
-# Without override, a pre-existing empty process env var (common on Windows where
-# global env is pre-populated) shadows the .env value.
-load_dotenv(override=True)
+# The one .env that is read: the repo root's. A search through parent folders
+# would let a file outside the repo set keys, and so switch on paid calls.
+_ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
+
+
+def load_env(path: Path = _ENV_FILE) -> None:
+    """Load ``path`` over the process environment: an empty variable set
+    system-wide (common on Windows) would otherwise shadow the file."""
+    load_dotenv(path, override=True)
+
+
+load_env()
 
 # apps/api/data/, which git ignores.
 _DEFAULT_REPORT_DB = str(Path(__file__).resolve().parents[2] / "data" / "reports.sqlite3")
@@ -17,7 +25,7 @@ _DEFAULT_REPORT_DB = str(Path(__file__).resolve().parents[2] / "data" / "reports
 class Settings(BaseSettings):
     """Everything is optional: the app works with no .env at all."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     # Origins a browser request may carry (the web app forwards the page's own),
     # and the Host names the API answers to. Both are exact matches.
