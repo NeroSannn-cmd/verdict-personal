@@ -11,6 +11,8 @@ export interface LlmVerdict {
   summary?: string;
   report_markdown?: string | null;
   decisive_signals?: string[];
+  /** The model's own words, when the code set a different label. */
+  model_commentary?: string | null;
 }
 
 export interface IocBundle {
@@ -165,7 +167,7 @@ export function errorMessage(status: number, body: string, retryAfter?: string |
     detail = undefined;
   }
   const message = typeof detail === "string" ? detail : `Request failed (${status}).`;
-  return status === 429 && retryAfter ? `${message} (try again in ${retryAfter} s)` : message;
+  return (status === 429 || status === 503) && retryAfter ? `${message} (try again in ${retryAfter} s)` : message;
 }
 
 export function iocRows(
@@ -199,4 +201,76 @@ export function iocRows(
       reputationChecked: checked.has(value),
     })),
   );
+}
+
+const COMMENTARY = "## Model commentary (may be influenced by the file)";
+
+/** What the report page shows as its summary. When the code overruled the
+ * model, the code's sentence comes first and the model's words are headed. */
+export function reportText(verdict: LlmVerdict | null): string {
+  if (!verdict) return "";
+  const { summary = "", model_commentary: commentary, report_markdown: long } = verdict;
+  if (!commentary) return long || summary;
+  const rest = (long ?? "").replace(/^## Model commentary[^\n]*\n+/, "");
+  return [summary, COMMENTARY, commentary, rest].filter(Boolean).join("\n\n");
+}
+
+function foundNothing(report: AnalysisResult): boolean {
+  const { yara_hits, lolbas_hits, ioc_reputation, pe, ole, pdf, behavior_markers } = report;
+  return !(
+    yara_hits?.length ||
+    lolbas_hits?.length ||
+    behavior_markers?.length ||
+    ioc_reputation?.some((r) => r.malicious) ||
+    pe?.suspicious_imports?.length ||
+    ole?.autoexec_triggers?.length ||
+    ole?.suspicious_patterns?.length ||
+    pdf?.has_javascript ||
+    pdf?.has_launch_actions
+  );
+}
+
+/** What a label does and does not mean, from what was actually checked. */
+export function verdictExplainer(report: AnalysisResult): { title: string; body: string } | null {
+  const label = report.verdict?.label ?? null;
+  const coverage = report.coverage;
+  // A report stored before coverage was recorded counts as not fully analysed.
+  const complete = coverage?.complete === true;
+  const missed = coverage?.not_checked.length
+    ? ` Not checked: ${coverage.not_checked.join("; ")}.`
+    : coverage
+      ? ""
+      : " This report does not record what was checked.";
+  if (label === null) {
+    return {
+      title: "No verdict",
+      body:
+        "No model judged this file: there is no Anthropic API key, or the model " +
+        "step failed (see the analysis warnings). This is not a clean result. " +
+        `Review the static findings, indicators and warnings below.${missed}`,
+    };
+  }
+  if (label === "clean") {
+    const checked = coverage?.checked.length ? ` Checked: ${coverage.checked.join("; ")}.` : "";
+    return {
+      title: complete ? "What a clean verdict means" : "Not fully analysed",
+      body:
+        (complete
+          ? "Nothing in the checks listed here pointed to a threat."
+          : "This file was not fully analysed, so do not read this as clean.") +
+        `${checked}${missed} No curated threat feed was checked, and a clean result ` +
+        "is not a guarantee of safety: a new threat can pass static checks.",
+    };
+  }
+  if (label === "unknown") {
+    const lead =
+      !complete && foundNothing(report)
+        ? "No red flag found, not fully analysed."
+        : "This file was not judged clean or malicious.";
+    return {
+      title: "What an unknown verdict means",
+      body: `${lead} It is not a clean result.${missed} Review the findings and indicators below.`,
+    };
+  }
+  return null;
 }

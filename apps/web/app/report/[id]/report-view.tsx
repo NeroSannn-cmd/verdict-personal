@@ -17,6 +17,8 @@ import {
   type AnalysisResult,
   type CveFinding,
   type RelatedIndicator,
+  reportText,
+  verdictExplainer,
 } from "../../../lib/report";
 import { staticFindings, type FindingGroup } from "../../../lib/findings";
 import { visibleDeep } from "../../../lib/visible";
@@ -93,41 +95,6 @@ function verdictPillVars(label: string): React.CSSProperties {
     } as React.CSSProperties;
   }
   return {} as React.CSSProperties;
-}
-
-// What a label does and does not mean. `null` is the case without a model.
-function verdictExplainer(
-  label: string | null,
-): { title: string; body: string } | null {
-  if (label === null) {
-    return {
-      title: "No verdict",
-      body:
-        "No model judged this file: there is no Anthropic API key, or the model " +
-        "step failed (see the analysis warnings). This is not a clean result. " +
-        "Review the static findings, indicators and warnings below.",
-    };
-  }
-  if (label === "clean") {
-    return {
-      title: "What a clean verdict means",
-      body:
-        "Nothing in the static analysis pointed to a threat. No curated threat " +
-        "feed was checked, and a clean result is not a guarantee of safety: a " +
-        "new threat can pass static checks. Apply normal caution with files " +
-        "from untrusted sources.",
-    };
-  }
-  if (label === "unknown") {
-    return {
-      title: "What an unknown verdict means",
-      body:
-        "The model step could not place this file as clean or malicious, or " +
-        "did not finish. It is not a clean result. Review the findings and " +
-        "indicators below.",
-    };
-  }
-  return null;
 }
 
 // One grounded CVE row. `found` drives the badge: a confirmed record (OSV or
@@ -420,13 +387,13 @@ export function ReportBody({ result: stored }: { result: AnalysisResult }): Reac
   const result = visibleDeep(stored);
 
   const label = result.verdict?.label ?? null;
-  const summary = result.verdict?.report_markdown || result.verdict?.summary || "";
+  const summary = reportText(result.verdict);
   const { head, rest } = splitReport(summary);
   // Looked up by the stored values, then made visible.
   const iocs = visibleDeep(iocRows(stored));
   const confidence = result.verdict?.confidence ?? null;
   const filename = result.filename ?? null;
-  const explainer = verdictExplainer(label);
+  const explainer = verdictExplainer(result);
   const cveFindings = result.cve_findings ?? [];
   const lolbasHits = result.lolbas_hits ?? [];
   const relatedIndicators = result.related_indicators ?? [];

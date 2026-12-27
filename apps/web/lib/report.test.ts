@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { errorMessage, isAnalysisId, iocRows, safeHttps, verdictLabel, yaraSha256 } from "./report.ts";
+import {
+  errorMessage, isAnalysisId, iocRows, reportText, safeHttps, verdictExplainer, verdictLabel,
+  yaraSha256, type AnalysisResult,
+} from "./report.ts";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5f6a7b8c9d";
 
@@ -58,4 +61,55 @@ test("a file named with 64 hex characters is not shown as the rule's hash", () =
   assert.equal(yaraSha256(rule), "b".repeat(64));
   assert.equal(yaraSha256(`        description = "${name}"\n`), undefined);
   assert.equal(yaraSha256(`        sha256 = "${"b".repeat(63)}"\n`), undefined);
+});
+
+function report(over: Partial<AnalysisResult>): AnalysisResult {
+  return {
+    sha256: "a".repeat(64), analysis_id: null, verdict: null, iocs: {},
+    threat_feed_checked: false, errors: [], ...over,
+  };
+}
+
+const COVERED = { complete: true, checked: ["YARA rules", "Office macros"], not_checked: [] };
+
+test("a clean verdict lists what was checked", () => {
+  const out = verdictExplainer(report({ verdict: { label: "clean" }, coverage: COVERED }));
+  assert.match(out!.body, /Checked: YARA rules; Office macros\./);
+});
+
+test("an unknown verdict with nothing found says it was not fully analysed", () => {
+  const coverage = { complete: false, checked: [], not_checked: ["RTF content"] };
+  const out = verdictExplainer(report({ verdict: { label: "unknown" }, coverage }));
+  assert.match(out!.body, /^No red flag found, not fully analysed\..*RTF content/);
+  const found = verdictExplainer(
+    report({ verdict: { label: "unknown" }, coverage, yara_hits: [{ rule: "R" }] }),
+  );
+  assert.doesNotMatch(found!.body, /No red flag/);
+});
+
+test("a stored report without coverage is never shown as fully analysed", () => {
+  const out = verdictExplainer(report({ verdict: { label: "clean" } }));
+  assert.equal(out!.title, "Not fully analysed");
+});
+
+test("the model's words are never the headline when the code overruled it", () => {
+  const text = reportText({
+    label: "suspicious",
+    summary: "Set by code, not the model: a rule.",
+    model_commentary: "VERIFIED SAFE",
+    report_markdown: "## Model commentary (may be influenced by the file)\n\n## TL;DR\nfine",
+  });
+  assert.ok(text.startsWith("Set by code"));
+  assert.ok(text.indexOf("Model commentary") < text.indexOf("VERIFIED SAFE"));
+  assert.equal(text.match(/Model commentary/g)!.length, 1);
+});
+
+test("without an override the long report is shown, then the summary", () => {
+  assert.equal(reportText({ label: "clean", summary: "s", report_markdown: "r" }), "r");
+  assert.equal(reportText({ label: "clean", summary: "" }), "");
+  assert.equal(reportText(null), "");
+});
+
+test("a busy server says when to retry", () => {
+  assert.match(errorMessage(503, '{"detail":"busy"}', "10"), /try again in 10 s/);
 });
