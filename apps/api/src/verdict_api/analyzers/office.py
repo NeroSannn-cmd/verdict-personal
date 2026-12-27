@@ -142,6 +142,8 @@ _LOCAL_FILE_RE = re.compile(r"file:/*+[a-z]:")
 
 # Cap macro count + per-macro source size in the returned info.
 _MAX_MACROS = 32
+# The olevba parsers this app means to use: olevba.TYPE_OLE, _OpenXML and _PPT.
+_OLEVBA_TYPES = ("OLE", "OpenXML", "PPT")
 
 # Zip-bomb caps for OOXML .rels extraction (sanity audit F3, 2026-06-04).
 # A legitimate .rels manifest is a few KB of XML; these bounds are generous for
@@ -357,6 +359,11 @@ def _scan_macros(vba_parser: Any, data: bytes, info: OleInfo, errors: list[str])
     ``info`` is filled as each module is read, so that a scan stopped by a
     resource limit keeps what it found.
     """
+    # For anything else olevba guesses a type from the content, which reaches
+    # parsers this app has set no limit on.
+    if not (data.startswith(_OLE_MAGIC) or _zip_opens(data)):
+        errors.append("office: not an OLE file or a readable ZIP; macros were not checked")
+        return False
     try:
         parser = vba_parser("upload", data=data)
     except Exception as e:  # noqa: BLE001
@@ -365,6 +372,9 @@ def _scan_macros(vba_parser: Any, data: bytes, info: OleInfo, errors: list[str])
         return False
 
     try:
+        if getattr(parser, "type", None) not in _OLEVBA_TYPES:
+            errors.append("office: an unexpected document form; macros were not checked")
+            return False
         try:
             info.has_macros = bool(parser.detect_vba_macros())
         except Exception as e:  # noqa: BLE001
@@ -398,6 +408,14 @@ def _scan_macros(vba_parser: Any, data: bytes, info: OleInfo, errors: list[str])
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+
+def _zip_opens(data: bytes) -> bool:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)):
+            return True
+    except Exception:  # noqa: BLE001 - whatever stops zipfile, it is not opened
+        return False
 
 
 def _macro_parts_too_large(data: bytes) -> bool:

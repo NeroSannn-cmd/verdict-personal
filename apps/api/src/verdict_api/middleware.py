@@ -7,17 +7,21 @@ machine, together with the 127.0.0.1 bind:
   foreign ``Origin`` (any web page can POST a multipart form to localhost
   without a CORS preflight). A repeated header is refused, so that no two
   readers of a request can disagree about which one counts.
+* ``AdmissionMiddleware`` lets only a few uploads in at once, before their bytes
+  are read, and drops a body that stops arriving.
 * ``BodySizeLimitMiddleware`` caps the request body, both as declared and as
   received, so a chunked upload is cut off too.
 * ``StripFingerprintHeadersMiddleware`` drops runtime-fingerprint headers and marks
   every response as not to be cached or sniffed.
 
-The first two are plain ASGI: they must see every header and every body chunk.
+The first three are plain ASGI: they must see every header and every body chunk.
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
+import weakref
 
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -71,6 +75,61 @@ class LocalRequestMiddleware:
             await send({"type": "websocket.close", "code": 1008})
         else:
             await JSONResponse({"detail": refusal[1]}, refusal[0])(scope, receive, send)
+
+
+class AdmissionMiddleware:
+    """Each upload is held in memory and parsed by a process of its own, so two
+    run at a time, a few wait, and the rest are told to come back."""
+
+    RUNNING = 2
+    WAITING = 4
+    BODY_IDLE_SECONDS = 30.0
+    RETRY_AFTER_SECONDS = 10
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.held = 0
+        # A semaphore belongs to the loop it was first used on.
+        self._slots: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not (
+            scope["type"] == "http"
+            and scope["method"] == "POST"
+            and scope["path"] == "/v1/analyze"
+        ):
+            await self.app(scope, receive, send)
+            return
+        if self.held >= self.RUNNING + self.WAITING:
+            response = JSONResponse(
+                {"detail": "too many uploads are being analysed"},
+                503,
+                headers={"Retry-After": str(self.RETRY_AFTER_SECONDS)},
+            )
+            await response(scope, receive, send)
+            return
+
+        body_done = False
+
+        async def timed_receive() -> Message:
+            nonlocal body_done
+            if body_done:  # only a disconnect can follow, after any length of time
+                return await receive()
+            try:
+                message = await asyncio.wait_for(receive(), self.BODY_IDLE_SECONDS)
+            except TimeoutError:
+                raise HTTPException(status_code=408, detail="the upload stalled") from None
+            body_done = message["type"] != "http.request" or not message.get("more_body")
+            return message
+
+        loop = asyncio.get_running_loop()
+        slot = self._slots.setdefault(loop, asyncio.Semaphore(self.RUNNING))
+        self.held += 1
+        try:
+            async with slot:
+                await self.app(scope, timed_receive, send)
+        finally:
+            self.held -= 1
 
 
 class BodySizeLimitMiddleware:

@@ -128,7 +128,7 @@ async def _pdfid_handler(args: dict[str, Any], ctx: ToolContext) -> str:
             "error: sample is not a PDF "
             f"(detected file type={detected!r}); pdfid does not apply."
         )
-    scan = pdfid_mod.scan(data)
+    scan = await asyncio.to_thread(pdfid_mod.scan, data)
     return pdfid_mod.format_for_prompt(scan)
 
 

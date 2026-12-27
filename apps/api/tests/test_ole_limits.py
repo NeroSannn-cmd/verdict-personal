@@ -101,7 +101,7 @@ def _mht(payload_size: int) -> bytes:
     )
 
 
-def test_compressed_mime_part_is_cut() -> None:
+def test_a_mime_shaped_package_is_not_handed_to_olevba() -> None:
     data = _mht(256 * 1024 * 1024)
     tracemalloc.start()
     try:
@@ -109,7 +109,7 @@ def test_compressed_mime_part_is_cut() -> None:
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert _limit_errors(errors)
+    assert any("macros were not checked" in e for e in errors)
     assert peak < 100 * 1024 * 1024
 
 

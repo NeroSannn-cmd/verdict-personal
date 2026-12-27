@@ -404,18 +404,10 @@ def test_office_rels_lying_filesize_bomb_skipped(monkeypatch):
 
 
 def test_office_handles_non_office_garbage():
-    # olevba is overeager — it'll happily claim plain text "has macros"
-    # (anything VBA-shaped at all). The extractor's contract is "don't raise";
-    # we don't try to second-guess olevba's classification. The dashboard /
-    # LLM will see an OleInfo with has_macros=True but empty triggers + empty
-    # suspicious_patterns and naturally infer "olevba was being loose".
+    # olevba would guess a type from the content; it is not asked to.
     info, errors = office.analyze(b"this is just plain text, not office")
-    assert info is not None  # extractor returned, didn't raise
-    # The diagnostic signal: no triggers, no patterns, no relationships → the
-    # "macro detection" is content-free and the consumer can disregard it.
-    assert info.autoexec_triggers == []
-    assert info.suspicious_patterns == []
-    assert info.external_relationships == []
+    assert info is None
+    assert errors == ["office: not an OLE file or a readable ZIP; macros were not checked"]
 
 
 # =========================================================================== #

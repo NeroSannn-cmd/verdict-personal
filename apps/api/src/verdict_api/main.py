@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from verdict_api import __version__
 from verdict_api.middleware import (
     RESPONSE_HEADERS,
+    AdmissionMiddleware,
     BodySizeLimitMiddleware,
     LocalRequestMiddleware,
     StripFingerprintHeadersMiddleware,
@@ -31,6 +32,7 @@ app = FastAPI(title="Verdict API", version=__version__, docs_url=None, redoc_url
 # add_middleware prepends, so the LAST one added runs first (outermost).
 # No CORS middleware: the web app calls the API from its own server, so no
 # browser page ever needs to read a response from here.
+app.add_middleware(AdmissionMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 # Reject foreign Host/Origin before any body is read.
 app.add_middleware(LocalRequestMiddleware)
