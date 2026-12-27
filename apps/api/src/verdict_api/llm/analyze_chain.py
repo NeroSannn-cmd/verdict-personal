@@ -191,10 +191,16 @@ _TRIAGE_HARD_RULES = (
     "  1. CLEAN-BY-ABSENCE APPLIES ONLY TO CONTAINER/DOCUMENT FORMATS "
     "(pdf, ole, ooxml, script, text, zip). For those: if there is NO "
     "execution-capable structure (no macros, no embedded JS, no /Launch, no "
-    "/EmbeddedFile with executable extension, no auto-execute trigger) AND no "
+    "/EmbeddedFile with executable extension, no auto-execute trigger, nothing "
+    "in loading_external_relationships) AND no "
     "YARA hits AND no malware-context IOC AND no reputation source calls "
     "anything malicious — verdict MUST be 'clean'. IOCs alone without "
     "execution context do not justify 'suspicious'.\n"
+    "  1b. loading_external_relationships lists targets Office fetches by itself "
+    "(attachedTemplate, oleObject, frame and the like), which can bring in "
+    "macros or run code. Any entry is a STRONG static red flag: the file is NOT "
+    "'clean', with or without macros. An ordinary hyperlink is not listed there "
+    "and a document with only hyperlinks can be 'clean'.\n"
     "  1a. THIS RULE DOES NOT APPLY WHEN native_executable=true (pe, elf, "
     "macho). A native executable IS execution-capable by definition — that is "
     "what it is for — so the absence of document-style triggers is NOT grounds "
@@ -226,8 +232,9 @@ _TRIAGE_HARD_RULES = (
     "  4. A cti_hits entry, when present, is a curated match and OVERRIDES "
     "context: a 'contact' label does not save that indicator.\n"
     "  5. 'suspicious' (vs 'clean' or 'likely_malicious') requires AT LEAST "
-    "ONE of: an execution-capable structure, a YARA hit, a malware-context "
-    "IOC, OR a malicious reputation result. If none — output 'clean'.\n"
+    "ONE of: an execution-capable structure, a loading external "
+    "relationship, a YARA hit, a malware-context IOC, OR a malicious "
+    "reputation result. If none — output 'clean'.\n"
     "  6. 'likely_malicious' requires AT LEAST TWO independent signals "
     "(execution structure + malware-context IOC; OR execution structure "
     "+ YARA; etc). One signal alone = 'suspicious' at "
@@ -258,7 +265,8 @@ _TRIAGE_HARD_RULES = (
     "on reputation is justified ONLY with agreement: (i) two or more INDEPENDENT "
     "community sources flag the indicator, OR (ii) one community source PLUS a "
     "static red flag (a suspicious-import pair, a packed/high-entropy section, a "
-    "YARA hit, an OLE macro auto-exec, or a PDF execution-capable structure). "
+    "YARA hit, an OLE macro auto-exec, a loading external relationship, or a "
+    "PDF execution-capable structure). "
     "One community source with no static corroboration tops out at 'suspicious'. "
     "A verified-clean signature (see rule 10) tempers a community-only signal.\n"
     "  9. lolbas lists living-off-the-land binaries the sample references, each "
@@ -296,7 +304,8 @@ _TRIAGE_HARD_RULES = (
     "so the rule-1a floor does not apply to such a file. Contrary static "
     "evidence means any of: a YARA hit, a code-injection import pair (allocator "
     "+ remote-thread/exec primitive), a packed / high-entropy section, an OLE "
-    "macro auto-exec, an execution-capable PDF, a lolbas entry, is_driver=true, "
+    "macro auto-exec, a loading external relationship, an execution-capable "
+    "PDF, a lolbas entry, is_driver=true, "
     "a suspicious kernel import, a behaviour marker (behavior_markers), or "
     "analysis_incomplete=true. Decide as follows:\n"
     "    - If there is NO contrary static evidence AND no file_hash_known_bad AND "
@@ -311,7 +320,8 @@ _TRIAGE_HARD_RULES = (
     "evidence. A packed section, a lolbas entry, a behaviour marker, a driver "
     "or a kernel import without a STRONG flag tops out at 'suspicious'.\n"
     "    - A STRONG flag (a YARA detection, a code-injection import pair, an OLE "
-    "macro auto-exec, or an execution-capable PDF) is not softened by the "
+    "macro auto-exec, a loading external relationship, or an execution-capable "
+    "PDF) is not softened by the "
     "signature at all: such a file is at least 'suspicious' and may be "
     "'likely_malicious'.\n"
 )
@@ -517,14 +527,19 @@ def _file_hash_known_bad(result: AnalysisResult) -> bool:
     return False
 
 
+# A fixed label: it goes into the prompt outside the untrusted wrapper.
+_LOADS_EXTERNAL = "external relationship that loads content"
+
+
 def _static_red_flag(result: AnalysisResult) -> str | None:
     """Return a short label for the first STATIC red flag, else None.
 
     A "static red flag" is an affirmative, structure-derived suspicion signal
     that does NOT depend on third-party reputation: a YARA hit, a suspicious
     import pair (code-injection shape), a packed/high-entropy section, OLE
-    macro auto-exec, or a PDF execution-capable structure. Used by the
-    community-consensus rule: ONE community reputation source PLUS one of these
+    macro auto-exec, an external relationship that loads content, or a PDF
+    execution-capable structure. Used by the community-consensus rule: ONE
+    community reputation source PLUS one of these
     is enough to justify a malicious lean, where the community source alone is
     not. Server-determined, advisory.
     """
@@ -548,6 +563,8 @@ def _static_red_flag(result: AnalysisResult) -> str | None:
     ole = result.ole
     if ole is not None and ole.has_macros and ole.autoexec_triggers:
         return f"OLE macro auto-exec ({ole.autoexec_triggers[0]})"
+    if ole is not None and ole.external_loading:
+        return _LOADS_EXTERNAL
     pdf = result.pdf
     if pdf is not None and (
         pdf.has_javascript or pdf.has_launch_actions or pdf.has_embedded_files
@@ -563,7 +580,8 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     This is the subset of ``_static_red_flag`` that the reputably-signed (Tier-1)
     soft cap YIELDS to: a verified, chain-to-public-root signature does NOT
     suppress an actual malicious shape (YARA detection, a code-injection import
-    pair, OLE macro auto-exec, or an execution-capable PDF). But it DOES suppress
+    pair, OLE macro auto-exec, a relationship that loads external content, or an
+    execution-capable PDF). But it DOES suppress
     a packed / high-entropy section, because legitimate installers and game
     bundles are routinely packed — that heuristic alone wrongly convicted a
     signed installer (the SteamSetup class) and is exactly the noise the cap
@@ -586,6 +604,8 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     ole = result.ole
     if ole is not None and ole.has_macros and ole.autoexec_triggers:
         return f"OLE macro auto-exec ({ole.autoexec_triggers[0]})"
+    if ole is not None and ole.external_loading:
+        return _LOADS_EXTERNAL
     pdf = result.pdf
     if pdf is not None and (
         pdf.has_javascript or pdf.has_launch_actions or pdf.has_embedded_files
@@ -1154,6 +1174,7 @@ def _build_triage_prompt(result: AnalysisResult) -> str:
             f"has_macros={ole.has_macros} macro_count={ole.macro_count} "
             f"autoexec_triggers={ole.autoexec_triggers[:10]} "
             f"suspicious_patterns={ole.suspicious_patterns[:10]} "
+            f"loading_external_relationships={ole.external_loading[:5]} "
             f"external_relationships={ole.external_relationships[:5]}"
         )
 

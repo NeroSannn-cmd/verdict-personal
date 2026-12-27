@@ -43,6 +43,7 @@ import io
 import logging
 import re
 import zipfile
+from collections.abc import Iterator
 from typing import Any
 
 from verdict_api.analyzers import _olevba_limits
@@ -125,6 +126,11 @@ _REL_ATTR_RE = re.compile(r"""(?<![\w:.-])([\w:.-]++)\s*+=\s*+(?:"([^"]*+)"|'([^
 _REMOTE_PREFIXES = ("http:", "https:", "ftp:", "ftps:", "smb:", "file:", "mhtml:", "//")
 _MAX_TARGET_LEN = 2048
 _MAX_RELS_URLS = 32
+# Outside a hyperlink, any scheme counts ("script:" and the like load content).
+# One letter before the colon is a drive, not a scheme.
+_SCHEME_RE = re.compile(r"[a-z][a-z0-9+.-]++:")
+# A file on the reader's own disk. Word records a local template this way.
+_LOCAL_FILE_RE = re.compile(r"file:/*+[a-z]:")
 
 # Cap macro count + per-macro source size in the returned info.
 _MAX_MACROS = 32
@@ -179,7 +185,9 @@ def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:
     # Even if olevba below explodes, we want this signal.
     if data[:2] == b"PK":
         try:
-            info.external_relationships = _extract_external_relationships(data, errors)
+            info.external_relationships = _extract_external_relationships(
+                data, errors, info.external_loading
+            )
         except Exception as e:  # noqa: BLE001
             errors.append(f"office.rels: {e.__class__.__name__}")
 
@@ -325,29 +333,50 @@ def _decode_xml(raw: bytes) -> str:
     return raw.decode(encoding, errors="replace")
 
 
-def _external_urls(raw: bytes) -> list[str]:
-    """The network targets (web or file share) of external relationships in
-    one ``.rels`` part."""
-    urls: list[str] = []
+def _external_targets(raw: bytes) -> Iterator[tuple[str, bool]]:
+    """``(target, loads)`` for each external relationship in one ``.rels`` part
+    that points at the network (web or file share).
+
+    ``loads`` is True for every relationship type but a hyperlink, which is only
+    followed when the reader clicks it. An attached template, an OLE object, a
+    frame or a linked picture is fetched by Office itself.
+    """
     for tag in _REL_TAG_RE.finditer(_decode_xml(raw)):
-        target = mode = ""
+        target = mode = kind = ""
         for attr in _REL_ATTR_RE.finditer(tag.group(1)):
             name = attr.group(1)
-            if name not in ("Target", "TargetMode"):
+            if name not in ("Target", "TargetMode", "Type"):
                 continue
             value = html.unescape(attr.group(2) or attr.group(3) or "")
             if name == "Target":
                 target = value.strip()
+            elif name == "Type":
+                kind = value.strip().rpartition("/")[2].lower()
             else:
                 mode = value.lower()
-        start = target[:8].replace("\\", "/").lower()
-        if mode == "external" and start.startswith(_REMOTE_PREFIXES):
-            urls.append(target)
-    return urls
+        if mode != "external":
+            continue
+        start = target[:64].replace("\\", "/").lower()
+        remote = start.startswith(_REMOTE_PREFIXES)
+        if kind == "hyperlink":
+            if remote:
+                yield target, False
+        elif remote or (kind and _SCHEME_RE.match(start)):
+            yield target, not _LOCAL_FILE_RE.match(start)
 
 
-def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list[str]:
+def _external_urls(raw: bytes) -> list[str]:
+    """The targets alone, whatever their relationship type."""
+    return [target for target, _ in _external_targets(raw)]
+
+
+def _extract_external_relationships(
+    zip_bytes: bytes, errors: list[str], loading: list[str] | None = None
+) -> list[str]:
     """Walk the .rels files inside an OOXML zip and return external URLs.
+
+    Targets that load content are also added to ``loading`` and listed first, so
+    that no number of hyperlinks can push one out of the capped list.
 
     Zip-bomb bounds: each part is read as a stream to at most
     ``_MAX_RELS_ENTRY_BYTES`` (the declared size is attacker-supplied, so it is
@@ -355,7 +384,8 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
     first ``_MAX_ZIP_ENTRIES`` members are scanned. Anything left unread is
     added to ``errors``, so a partial scan never looks like a clean one.
     """
-    urls: list[str] = []
+    loads: list[str] = [] if loading is None else loading
+    links: list[str] = []
     total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
@@ -381,20 +411,28 @@ def _extract_external_relationships(zip_bytes: bytes, errors: list[str]) -> list
                     errors.append("office.rels: oversized part; only its start was scanned")
                     raw = raw[:limit]
                 total += len(raw)
-                for url in _external_urls(raw):
+                for url, can_load in _external_targets(raw):
                     if len(url) > _MAX_TARGET_LEN:
                         url = url[:_MAX_TARGET_LEN]
                         note = "office.rels: a long external target was cut"
                         if note not in errors:
                             errors.append(note)
-                    if url in urls:
+                    found = loads if can_load else links
+                    if url in found:
                         continue
-                    if len(urls) >= _MAX_RELS_URLS:
-                        errors.append(f"office.rels: more than {_MAX_RELS_URLS} external targets")
-                        return urls
-                    urls.append(url)
+                    if len(found) >= _MAX_RELS_URLS:
+                        note = f"office.rels: more than {_MAX_RELS_URLS} external targets"
+                        if note not in errors:
+                            errors.append(note)
+                        continue
+                    found.append(url)
     except zipfile.BadZipFile:
         errors.append("office.rels: the ZIP could not be read; external targets were not checked")
     except _olevba_limits.LimitReached:
         pass  # keep the targets found so far
-    return urls
+    urls = loads + [u for u in links if u not in loads]
+    if len(urls) > _MAX_RELS_URLS:
+        note = f"office.rels: more than {_MAX_RELS_URLS} external targets"
+        if note not in errors:
+            errors.append(note)
+    return urls[:_MAX_RELS_URLS]

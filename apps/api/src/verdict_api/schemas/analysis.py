@@ -174,6 +174,8 @@ class OleInfo(BaseModel):
     suspicious_patterns: list[str] = Field(default_factory=list)
     # remote template injection URLs
     external_relationships: list[str] = Field(default_factory=list)
+    # Those of them that can load or run content: every type but a hyperlink.
+    external_loading: list[str] = Field(default_factory=list)
 
 
 class PdfInfo(BaseModel):
