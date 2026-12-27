@@ -253,6 +253,16 @@ class CtiHit(BaseModel):
     source: str | None = None
 
 
+class Coverage(BaseModel):
+    """What was checked. ``complete`` is False unless ``analyzers.coverage``
+    set it, so that a new path or an old stored report is never clean."""
+
+    complete: bool = False
+    checked: list[str] = Field(default_factory=list)
+    # The reasons it is not complete come first.
+    not_checked: list[str] = Field(default_factory=list)
+
+
 class LlmVerdict(BaseModel):
     """Output of the #19 LLM chain — Flash triage + Haiku enrichment + Sonnet
     report. None in #18 (this commit batch). Schema lives here now so commit 6
@@ -457,6 +467,7 @@ class AnalysisResult(BaseModel):
     strings: list[StringHit] = Field(default_factory=list)
     iocs: IocBundle = Field(default_factory=IocBundle)
     yara_hits: list[YaraHit] = Field(default_factory=list)
+    coverage: Coverage = Field(default_factory=Coverage)
     # No feed is consulted in this build, so ``cti_hits`` stays empty and
     # ``threat_feed_checked`` False. An empty list is NOT "no hits": the UI and
     # the prompts must say no feed was checked.

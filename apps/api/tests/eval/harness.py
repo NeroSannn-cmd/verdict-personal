@@ -13,8 +13,8 @@ do not apply to a synthetic corpus:
     and advisory-only; skipping it keeps every run hermetic and free.
 
 Everything else is the genuine article: the same ``detect`` sniffer, the same
-``_run_extractors`` branch table the route uses (imported directly so the two
-can never drift), the same LOLBAS / descriptor / known-good steps, and the same
+``_static_analysis`` the route uses (imported directly so the two can never
+drift) and the same
 ``run_analyze_chain`` that production calls. The only non-determinism is the LLM
 itself — which is exactly the thing under test.
 
@@ -31,11 +31,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from verdict_api.analyzers import detect as detect_mod
-from verdict_api.enrichment import known_good
-from verdict_api.enrichment.ioc_describe import describe_iocs
-from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
-from verdict_api.enrichment.lolbas import detect_lolbas
 from verdict_api.llm.analyze_chain import run_analyze_chain
 
 # Import the route's OWN extractor orchestration + input sanitisers so the
@@ -43,11 +38,11 @@ from verdict_api.llm.analyze_chain import run_analyze_chain
 # but stable; the alternative (re-implementing the branch table here) would be a
 # silent-divergence trap exactly where fidelity matters most.
 from verdict_api.routes.analyze import (
-    _run_extractors,
     _safe_content_type,
     _safe_filename,
+    _static_analysis,
 )
-from verdict_api.schemas.analysis import AnalysisResult, FileType, LlmVerdict
+from verdict_api.schemas.analysis import AnalysisResult, LlmVerdict
 
 # Ground-truth disposition of a corpus sample. Two-valued on purpose: a sample
 # either SHOULD be flagged (malicious) or SHOULD NOT (benign). The four-valued
@@ -165,74 +160,31 @@ async def analyze_sample(
     safe_name = _safe_filename(filename)
     safe_ctype = _safe_content_type(content_type)
 
-    # 2. Detect.
-    try:
-        file_type = detect_mod.detect(data)
-    except Exception:  # noqa: BLE001 — match the route's fail-soft posture
-        file_type = FileType(
-            detected="unknown",
-            magic_hex=data[:16].hex() if data else "",
-            confidence="fallback",
-        )
+    # 2-4. The route's own static analysis, so the harness cannot drift from it.
+    static = _static_analysis(data, sha, safe_name)
 
-    # 3. Extractors (the route's exact branch table).
-    pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors = _run_extractors(
-        data, file_type
-    )
-
-    # 4. CTI + reputation deliberately skipped (see module docstring).
-    cti_hits: list = []
-
-    # 4b. Per-IOC descriptors (deterministic, advisory). Never raises, but guard
-    # to match the route — a presentational miss must not abort an eval run.
-    try:
-        ioc_contexts = classify_ioc_contexts(iocs, string_hits)
-        ioc_descriptors = describe_iocs(iocs, cti_hits, ioc_contexts)
-    except Exception:  # noqa: BLE001
-        ioc_descriptors = {}
-
-    # 4c. Known-good trust anchor. No CTI here, so the malicious-override guard
-    # is moot — a hash that matches the allowlist is trusted-clean.
-    trusted_os_binary = False
-    trust_reason: str | None = None
-    kg = known_good.lookup(sha)
-    if kg is not None:
-        trusted_os_binary = True
-        signer_note = f", signed “{kg.signer}”" if kg.signer else ""
-        trust_reason = (
-            f"Known-good operating-system binary: sha256 matches {kg.name} "
-            f"from {kg.os_build}{signer_note}. Verified clean by exact content "
-            f"hash."
-        )
-
-    # 4d. LOLBAS.
-    try:
-        lolbas_hits = detect_lolbas(filename=safe_name, pe=pe_info, strings=string_hits)
-    except Exception:  # noqa: BLE001
-        lolbas_hits = []
-
-    # 5. Assemble.
     result = AnalysisResult(
         sha256=sha,
         size_bytes=len(data),
         filename=safe_name,
         content_type=safe_ctype,
         received_at=started,
-        file_type=file_type,
-        pe=pe_info,
-        ole=ole_info,
-        pdf=pdf_info,
-        strings=string_hits,
-        iocs=iocs,
-        yara_hits=yara_hits,
-        cti_hits=cti_hits,
-        ioc_descriptors=ioc_descriptors,
-        lolbas_hits=lolbas_hits,
-        trusted_os_binary=trusted_os_binary,
-        trust_reason=trust_reason,
+        file_type=static["file_type"],
+        pe=static["pe"],
+        ole=static["ole"],
+        pdf=static["pdf"],
+        strings=static["strings"],
+        iocs=static["iocs"],
+        yara_hits=static["yara_hits"],
+        coverage=static["coverage"],
+        behavior_markers=static["behavior_markers"],
+        ioc_descriptors=static["ioc_descriptors"],
+        lolbas_hits=static["lolbas_hits"],
+        trusted_os_binary=static["trusted_os_binary"],
+        trust_reason=static["trust_reason"],
         verdict=None,
         latency_ms=int((datetime.now(UTC) - started).total_seconds() * 1000),
-        errors=errors,
+        errors=static["errors"],
     )
 
     # 5b. LLM verdict chain.

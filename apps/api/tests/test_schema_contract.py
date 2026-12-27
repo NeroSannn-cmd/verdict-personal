@@ -232,6 +232,7 @@ EXPECTED_ANALYSIS_RESULT_FIELDS: dict[str, str] = {
     "strings": "list[StringHit]",
     "iocs": "IocBundle",
     "yara_hits": "list[YaraHit]",
+    "coverage": "Coverage",
     "cti_hits": "list[CtiHit]",
     "threat_feed_checked": "bool",
     "behavior_markers": "list[str]",

@@ -33,6 +33,7 @@ from typing import Any
 
 from verdict_api import telemetry
 from verdict_api.analyzers import pe as pe_mod
+from verdict_api.analyzers.coverage import unread_errors
 from verdict_api.config import settings
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
@@ -619,58 +620,38 @@ def _strong_static_red_flag(result: AnalysisResult) -> str | None:
     return None
 
 
-# The errors that leave nothing of the file unread: a list in the report was
-# capped, a signature was not checked (which grants no trust), exports (not
-# used as evidence) did not parse, or YARA is not installed. Every other error
-# means evidence may be missing, so its absence means nothing. A new error is
-# therefore counted until it is listed here.
-_NOTHING_UNREAD = (
-    "strings: list cut", "office.rels: more than", "office.rels: a long external target",
-    "pdf.page_count_capped", "pe.exports:", "pe.signed:", "pe.verify:", "yara: import failed",
-    "yara: rules dir", "yara: no .yar", "yara: compile failed", "yara: not loaded",
-)
-
-
 def _unread_part(result: AnalysisResult) -> str | None:
     """The first error that says part of the file was not read, else None."""
-    for error in result.errors:
-        capped = error.startswith("ioc_extract: ") and " cut to " in error
-        if not capped and not error.startswith(_NOTHING_UNREAD):
-            return error
-    return None
+    return next(iter(unread_errors(result.errors)), None)
 
 
 def _analysis_incomplete(result: AnalysisResult) -> bool:
     return _unread_part(result) is not None
 
 
-def _clamp_for_unread_file(
+def _why_not_clean(result: AnalysisResult) -> str | None:
+    """Why this file cannot be called clean, or None if it can."""
+    if (unread := _unread_part(result)) is not None:
+        return f"part of this file was not checked ({unread})"
+    if result.ole is not None and result.ole.external_loading:
+        return "this file loads content from outside itself"
+    if not result.coverage.complete:
+        reason = next(iter(result.coverage.not_checked), "no record of what was checked")
+        return f"this file was not checked in full ({reason})"
+    return None
+
+
+def _clamp_unless_complete(
     result: AnalysisResult,
     label: VerdictLabel,
     confidence: float,
     summary: str,
 ) -> tuple[VerdictLabel, float, str]:
-    """A file that was not read in full is never 'clean', whatever the model
-    said. Runs after every other clamp."""
-    reason = _unread_part(result)
-    if label != "clean" or reason is None:
+    """'clean' has to be earned: without a complete check it becomes 'unknown',
+    whatever the model said. Runs after every other clamp."""
+    if label != "clean" or (reason := _why_not_clean(result)) is None:
         return label, confidence, summary
-    note = f"Not called clean: part of this file was not checked ({reason})."
-    return "unknown", 0.0, f"{note} Model summary: {summary}"[:4000]
-
-
-def _clamp_for_external_load(
-    result: AnalysisResult,
-    label: VerdictLabel,
-    confidence: float,
-    summary: str,
-) -> tuple[VerdictLabel, float, str]:
-    """A document that loads content from outside itself is never 'clean',
-    whatever the model said: what it would load has not been seen."""
-    if label != "clean" or result.ole is None or not result.ole.external_loading:
-        return label, confidence, summary
-    note = "Not called clean: this file loads content from outside itself."
-    return "unknown", 0.0, f"{note} Model summary: {summary}"[:4000]
+    return "unknown", 0.0, f"Not called clean: {reason}. Model summary: {summary}"[:4000]
 
 
 def _contrary_static_evidence(result: AnalysisResult) -> str | None:
@@ -1681,8 +1662,7 @@ async def run_analyze_chain(
     label, confidence, summary = _clamp_for_community_only(result, label, confidence, summary)
     # Last, so that no clamp above can set 'clean' on a partly read file or one
     # that loads external content.
-    label, confidence, summary = _clamp_for_unread_file(result, label, confidence, summary)
-    label, confidence, summary = _clamp_for_external_load(result, label, confidence, summary)
+    label, confidence, summary = _clamp_unless_complete(result, label, confidence, summary)
 
     # Gate-1: don't enrich/report for clean or unknown.
     if label not in ("likely_malicious", "suspicious"):

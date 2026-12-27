@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 import time
 import unicodedata
@@ -24,6 +25,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from verdict_api.analyzers import coverage as coverage_mod
 from verdict_api.analyzers import detect as detect_mod
 from verdict_api.analyzers import office as office_mod
 from verdict_api.analyzers import pdf as pdf_mod
@@ -49,6 +51,7 @@ from verdict_api.ratelimit import enforce_analyze_rate_limit
 from verdict_api.routes._ids import AnalysisId, load_report
 from verdict_api.schemas.analysis import (
     AnalysisResult,
+    Coverage,
     FileType,
     IocBundle,
     is_valid_content_type,
@@ -73,8 +76,11 @@ _CONTENT_TYPE_CAP = 255  # AnalysisResult.content_type max_length
 # zstd, lz4 and ar (.deb).
 _ARCHIVE_MAGICS = (
     b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07", b"MSCF\0\0\0\0",
-    b"\xfd7zXZ\0", b"BZh", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"!<arch>\n",
+    b"\xfd7zXZ\0", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"!<arch>\n",
 )
+# bzip2: the header, then a block or an end-of-stream marker. "BZh" alone can
+# start an ordinary text.
+_BZIP2_RE = re.compile(rb"BZh[1-9](?:1AY&SY|\x17rE8P\x90)")
 # tar and ISO images are marked further in, and their start can look like text.
 _TAR_MAGICS = (b"ustar\x0000", b"ustar  \0")
 _ISO_MAGIC = b"\x01CD001"
@@ -223,9 +229,10 @@ def _run_extractors(
             errors.append(f"pdf: {e.__class__.__name__}")
     elif detected == "zip":
         errors.append("zip: the files inside this archive were not unpacked or analysed")
-    elif detected == "unknown" and data.startswith(_ARCHIVE_MAGICS):
-        errors.append("archive: this compressed file was not unpacked or analysed")
 
+    # Whatever the type was taken to be: a long header can look like text.
+    if data.startswith(_ARCHIVE_MAGICS) or _BZIP2_RE.match(data):
+        errors.append("archive: this compressed file was not unpacked or analysed")
     if data[257:265] in _TAR_MAGICS or data[0x8000:0x8006] == _ISO_MAGIC:
         errors.append("archive: this tar or ISO image was not unpacked or analysed")
     if (
@@ -353,7 +360,17 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             logger.warning("analyze: detect_lolbas raised: %s", e.__class__.__name__)
             lolbas_hits = []
 
+        coverage = coverage_mod.assess(
+            data, file_type, safe_name, pe_info, ole_info, pdf_info, errors
+        )
+        if trusted_os_binary:
+            coverage = Coverage(
+                complete=True,
+                checked=["exact match with a known operating-system file"],
+            )
+
         return {
+            "coverage": coverage,
             "file_type": file_type,
             "pe": pe_info,
             "ole": ole_info,
@@ -452,6 +469,7 @@ async def analyze(
         strings=static["strings"],
         iocs=static["iocs"],
         yara_hits=static["yara_hits"],
+        coverage=static["coverage"],
         ioc_descriptors=static["ioc_descriptors"],
         ioc_reputation=ioc_reputation,
         reputation_checked=reputation_checked,

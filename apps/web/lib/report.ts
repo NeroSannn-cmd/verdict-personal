@@ -117,6 +117,8 @@ export interface AnalysisResult {
   related_indicators?: RelatedIndicator[];
   cve_findings?: CveFinding[];
   lolbas_hits?: LolbasHit[];
+  /** What was checked. Absent on reports stored before it existed. */
+  coverage?: { complete: boolean; checked: string[]; not_checked: string[] };
   trusted_os_binary?: boolean;
   trust_reason?: string | null;
   threat_feed_checked: boolean;

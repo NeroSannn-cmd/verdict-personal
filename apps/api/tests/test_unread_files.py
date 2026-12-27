@@ -171,6 +171,8 @@ def _with_error(error: str) -> AnalysisResult:
     "pdf.page_count: time limit reached",
     "detect: MZ file with no readable PE header; PE analysis was not run",
     "yara.match: TimeoutError",
+    "yara: import failed (ImportError)",
+    "yara: compile failed (SyntaxError)",
     "something.new: ValueError",
 ])
 async def test_the_model_cannot_call_an_unread_file_clean(installed_client, error):  # noqa: F811
@@ -190,7 +192,6 @@ async def test_the_model_cannot_call_an_unread_file_clean(installed_client, erro
     "office.rels: a long external target was cut",
     "pdf.page_count_capped: actual=1001",
     "pe.verify: trusted root list not installed, signer chain not checked",
-    "yara: import failed (ImportError)",
 ])
 async def test_a_capped_list_does_not_stop_a_clean_verdict(installed_client, error):  # noqa: F811
     installed_client([_CLEAN])

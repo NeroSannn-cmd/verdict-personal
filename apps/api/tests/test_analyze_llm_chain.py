@@ -24,6 +24,7 @@ from verdict_api.config import settings
 from verdict_api.llm import analyze_chain as chain_mod
 from verdict_api.schemas.analysis import (
     AnalysisResult,
+    Coverage,
     CtiHit,
     FileType,
     IocBundle,
@@ -136,6 +137,7 @@ def _result(
         ioc_reputation=ioc_reputation or [],
         verdict=None,
         cached=False,
+        coverage=Coverage(complete=True),
         latency_ms=10,
         errors=[],
         trusted_os_binary=trusted_os_binary,
