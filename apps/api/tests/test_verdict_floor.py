@@ -46,8 +46,9 @@ _FLOOR = {
     "injection": {"pe": PeInfo(suspicious_imports=_PAIR)},
     "autoexec": {"ole": OleInfo(has_macros=True, autoexec_triggers=["autoopen"])},
     "external": {"ole": OleInfo(external_loading=["http://example.com/t"])},
-    "pdf-launch": _pdf(has_launch_actions=True),
-    "pdf-auto-js": _pdf(has_javascript=True, has_auto_action=True),
+    "pdf-launch": _pdf(parsed_actions=["launch"]),
+    "pdf-auto-js": _pdf(parsed_actions=["auto-script"]),
+    "pdf-outward": _pdf(parsed_actions=["outward"]),
     "two-sources": {"ioc_reputation": [_rep(), _rep("threatfox")]},
     "impersonation": {"pe": PeInfo(suspicious_imports=_PAIR[:1]), "filename": "lsass.exe"},
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import zlib
 
 import pytest
@@ -55,8 +56,7 @@ def test_script_and_address_text_is_handed_on():
 @pytest.mark.parametrize("data", [
     objstm_pdf([CATALOG % b"", PAGES], broken=True),
     objstm_pdf([CATALOG % b"", PAGES], filters=b"/NoSuchDecode"),
-    table_pdf({1: CATALOG % b"", 2: PAGES, 3: b"null"}),
-], ids=["corrupt-stream", "unknown-filter", "null-object"])
+], ids=["corrupt-stream", "unknown-filter"])
 def test_an_object_that_cannot_be_read_is_reported(data):
     info, errors = pdf.analyze(data)
     assert not info.walked
@@ -111,3 +111,116 @@ def test_an_incremental_update_is_read_in_its_latest_form():
     info, errors = pdf.analyze(buf.getvalue())
     assert errors == []
     assert info.walked and info.has_javascript
+
+
+def _unlisted(action: bytes, generation: bytes | None = None) -> bytes:
+    """Object 3 is used by the catalog and left out of the table, or listed
+    with a generation that hides it."""
+    data = table_pdf({1: CATALOG % b"/OpenAction 3 0 R", 2: PAGES, 3: action})
+    entry = re.findall(rb"\d{10} 00000 n \n", data)[2]
+    new = b"0000000000 00000 f \n" if generation is None else entry.replace(b"00000", generation)
+    return data.replace(entry, new)
+
+
+@pytest.mark.parametrize("generation", [None, b"65535"], ids=["free", "generation"])
+@pytest.mark.parametrize("action,fact", [
+    (b"<</S/J#61vaScript/J#53(1)>>", "auto-script"),
+    (b"<</S/L#61unch>>", "launch"),
+], ids=["js", "launch"])
+def test_an_unlisted_object_that_is_used_is_read_and_reported(action, fact, generation):
+    info, errors = pdf.analyze(_unlisted(action, generation))
+    assert not info.walked
+    assert any("do not list" in e for e in errors), errors
+    assert fact in info.parsed_actions
+
+
+def test_a_reference_to_nothing_is_legal():
+    info, errors = pdf.analyze(table_pdf({1: CATALOG % b"/Extra 9 0 R", 2: PAGES}))
+    assert errors == []
+    assert info.walked
+
+
+def test_an_object_written_as_null_is_legal():
+    info, errors = pdf.analyze(table_pdf({1: CATALOG % b"", 2: PAGES, 3: b"null"}))
+    assert errors == []
+    assert info.walked
+
+
+@pytest.mark.parametrize("extra", [b"null", b"<</A 1>>"], ids=["null", "plain"])
+def test_what_was_parsed_counts_when_something_else_cannot_be_read(extra):
+    data = table_pdf({1: CATALOG % b"/OpenAction 3 0 R", 2: PAGES,
+                      3: b"<</S/Launch/F(calc.exe)>>", 4: extra,
+                      5: stream(b"x", b"/Filter/NoSuchDecode")})
+    info, _errors = pdf.analyze(data)
+    assert info.parsed_actions == ["launch"]
+
+
+def test_an_escaped_long_name_outside_every_object_is_noted():
+    data = table_pdf({1: CATALOG % b"", 2: PAGES}, header=b"%PDF-1.7\n% /L#61unch\n")
+    info, errors = pdf.analyze(data)
+    assert errors == []
+    assert info.unconfirmed_keywords == ["/Launch"]
+    assert info.parsed_actions == []
+
+
+def _with(catalog: bytes = b"", **objects: bytes):
+    return pdf.analyze(table_pdf({1: CATALOG % catalog, 2: PAGES,
+                                  **{int(k[1:]): v for k, v in objects.items()}}))[0]
+
+
+_ON_OPEN = b"/OpenAction 3 0 R"
+
+
+@pytest.mark.parametrize("action", [
+    b"<</S/GoToR/F(\\\\\\\\files.example.com\\\\s\\\\a.pdf)/D[0/Fit]>>",
+    b"<</S/GoToE/F(a.pdf)>>",
+    b"<</S/URI/URI(http://files.example.com/x)>>",
+    b"<</S/SubmitForm/F(http://files.example.com/x)>>",
+    b"<</S/ImportData/F(a.fdf)>>",
+    b"<</S/GoTo/D[0/Fit]/Next<</S/SubmitForm/F(http://files.example.com/x)>>>>",
+], ids=["gotor", "gotoe", "uri", "submit", "import", "next"])
+def test_an_action_that_reaches_out_on_opening(action):
+    info = _with(_ON_OPEN, o3=action)
+    assert info.parsed_actions == ["outward"]
+    assert info.not_inert
+
+
+@pytest.mark.parametrize("target,inert", [
+    (b"http://files.example.com/x", True),
+    (b"mailto:someone@example.com", True),
+    (b"file:///c:/x.exe", False),
+    (b"\\\\\\\\files.example.com\\\\s", False),
+], ids=["http", "mailto", "file", "unc"])
+def test_a_link_to_click(target, inert):
+    link = b"<</Type/Annot/Subtype/Link/A<</S/URI/URI(%s)>>>>" % target
+    info = _with(b"/X 3 0 R", o3=link)
+    assert info.parsed_actions == []
+    assert (not info.not_inert) is inert
+
+
+@pytest.mark.parametrize("catalog,body", [
+    (_ON_OPEN, b"[0/Fit]"),
+    (_ON_OPEN, b"<</S/GoTo/D[0/Fit]>>"),
+    (_ON_OPEN, b"<</S/Named/N/NextPage>>"),
+    (b"/Annots[<</Subtype/Highlight>>]", b"<<>>"),
+], ids=["destination", "goto", "named", "highlight"])
+def test_what_only_moves_within_the_file_is_inert(catalog, body):
+    info = _with(catalog, o3=body)
+    assert info.not_inert == []
+    assert info.parsed_actions == []
+
+
+@pytest.mark.parametrize("catalog", [
+    b"/Annots[<</Subtype/RichMedia>>]",
+    b"/Annots[<</Subtype/Screen>>]",
+    b"/Annots[<</Subtype/SomethingNew>>]",
+    b"/X<</FS/URL/F(http://files.example.com/x)>>",
+    b"/OpenAction<</S/SomethingNew>>",
+], ids=["richmedia", "screen", "unknown", "url-file", "unknown-action"])
+def test_anything_else_is_not_inert(catalog):
+    assert _with(catalog).not_inert
+
+
+def test_document_level_script_runs_by_itself():
+    info = _with(b"/Names<</JavaScript<</Names[(a)3 0 R]>>>>", o3=_JS)
+    assert info.parsed_actions == ["auto-script"]

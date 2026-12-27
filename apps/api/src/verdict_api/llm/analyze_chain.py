@@ -733,6 +733,11 @@ def _clamp_for_community_only(
     return "suspicious", min(confidence, 0.5), (summary + note)[:4000]
 
 
+_PDF_FLOORS = (
+    ("launch", "a PDF action that starts a program"),
+    ("auto-script", "PDF JavaScript with an action that can run by itself"),
+    ("outward", "a PDF action that reaches outside the file by itself"),
+)
 # A YARA hit of these severities sets a floor. A rule that states none counts.
 _FLOOR_SEVERITIES = frozenset({"med", "medium", "high", "critical"})
 # Says an executable sits inside the file, which is normal inside a container.
@@ -776,12 +781,10 @@ def _floor_evidence(result: AnalysisResult) -> list[str]:
         reasons.append("a macro that runs by itself")
     if ole is not None and ole.external_loading:
         reasons.append("content loaded from outside the file")
-    # Parsed objects only: a byte search hits compressed data by chance.
-    if pdf is not None and pdf.walked:
-        if pdf.has_launch_actions:
-            reasons.append("a PDF action that starts a program")
-        if pdf.has_javascript and pdf.has_auto_action:
-            reasons.append("PDF JavaScript with an action that can run by itself")
+    # Parsed objects only: a byte search hits compressed data by chance. They
+    # count even if another object could not be read.
+    if pdf is not None:
+        reasons += [why for fact, why in _PDF_FLOORS if fact in pdf.parsed_actions]
     own = _own_digests(result)
     sources = {
         r.source for r in result.ioc_reputation

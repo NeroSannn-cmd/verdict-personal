@@ -197,8 +197,14 @@ class PdfInfo(BaseModel):
     # An action that may run without a click (/OpenAction or /AA).
     has_auto_action: bool = False
     has_xfa: bool = False
-    # True when every listed object was read; the flags then come from them.
-    walked: bool = False
+    # True when every object was read; the flags then come from them. None on a
+    # stored report that did not record it.
+    walked: bool | None = None
+    # What the parsed objects show the file doing by itself: "launch",
+    # "auto-script", "outward".
+    parsed_actions: list[str] = Field(default_factory=list)
+    # Actions, annotations and references that are not known to be harmless.
+    not_inert: list[str] = Field(default_factory=list)
     # Long names in the raw bytes that no listed object holds.
     unconfirmed_keywords: list[str] = Field(default_factory=list)
     # /JS, /OpenAction, /Launch, /URI, ...

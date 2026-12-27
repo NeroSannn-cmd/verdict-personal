@@ -239,6 +239,8 @@ def assess(
             problems.append("embedded files or XFA forms are not analysed")
         elif pdf.unconfirmed_keywords:
             problems.append("action names outside the objects that were read")
+        elif pdf.not_inert:
+            problems.append("; ".join(pdf.not_inert))
         elif not data.startswith(b"%PDF-") or tail.strip(b" \t\r\n\f\0"):
             problems.append("data before the PDF header or after its end")
         else:

@@ -17,12 +17,16 @@ What we extract for the M2 MVP:
 
 Where the facts come from:
 - Every object the cross-reference tables list is read and decoded, object
-  streams included, so a compressed or ``#xx``-escaped name is found. A walk
-  that fails says so in ``errors``: the file was then not read.
-- Only if it fails are the raw bytes searched for the names instead. After a
-  sound walk the raw search only notes long names the walk did not meet
-  (``unconfirmed_keywords``): an object outside the tables. Short names such as
-  ``/JS`` turn up by chance in compressed data and are ignored.
+  streams included, and every reference is followed, so a compressed or
+  ``#xx``-escaped name is found. An object that cannot be read, or that is
+  referenced but not listed, is said in ``errors``: the file was then not read
+  in full. What was parsed still counts.
+- Actions and annotations are checked against the few kinds that only move
+  around the document or wait for a click. Any other kind is ``not_inert``.
+- Only if the walk fails do the raw bytes set flags. After a sound walk the raw
+  search only notes long names, escaped or not, that the walk did not meet
+  (``unconfirmed_keywords``). Short names such as ``/JS`` turn up by chance in
+  compressed data and are ignored.
 
 Robustness contract: never raises. Anything pypdf chokes on gets absorbed.
 Returns whatever combination of structured + byte-level facts we could
@@ -90,6 +94,34 @@ _MAX_TEXT = 256 * 1024  # characters of JavaScript and addresses kept
 # Names long enough not to appear by chance in compressed data.
 _LONG_NAMES = ("/JavaScript", "/Launch", "/OpenAction", "/EmbeddedFile", "/EmbeddedFiles")
 
+# A name may spell any of its characters as #xx.
+_LONG_NAME_RES = [
+    (name, re.compile(b"/" + b"".join(
+        b"(?:%c|#(?i:%02x))" % (c, c) for c in name[1:].encode("ascii")
+    )))
+    for name in _LONG_NAMES
+]
+
+# Actions that only move within the document, or change what is shown.
+_INERT_ACTIONS = frozenset({
+    "/GoTo", "/Named", "/Hide", "/SetOCGState", "/ResetForm", "/Trans",
+})
+# A link the reader has to click.
+_LINK_RE = re.compile(r"(?i)\s*(?:https?:|mailto:|www\.|#)")
+# Annotations that are marks, notes, links or form fields.
+_INERT_ANNOTATIONS = frozenset({
+    "/Link", "/Text", "/FreeText", "/Line", "/Square", "/Circle", "/Polygon",
+    "/PolyLine", "/Highlight", "/Underline", "/Squiggly", "/StrikeOut", "/Stamp",
+    "/Caret", "/Ink", "/Popup", "/Widget", "/Watermark", "/PrinterMark", "/TrapNet",
+})
+# A table entry whose object is written as null, which is legal.
+_NULL_OBJECT_RE = re.compile(rb"\s*\d+\s+\d+\s+obj\s*null\b")
+
+# Where an object is written in the file, whatever the tables say.
+_OBJECT_HEADER_RE = re.compile(
+    rb"(?<![0-9])([0-9]{1,10})[\0\t\n\f\r ]{1,8}[0-9]{1,5}[\0\t\n\f\r ]{1,8}obj(?![A-Za-z])"
+)
+
 # Embedded filename pull — /F (file spec) entries inside /EmbeddedFile dicts.
 # Best-effort regex; structurally we'd want to walk the object tree but this
 # catches the common case where the filename is a literal string.
@@ -132,20 +164,137 @@ def _listed_objects(reader: Any) -> list[tuple[int, int]]:
     return listed
 
 
-def _walk(pypdf: Any, reader: Any, names: set[str], texts: list[str]) -> None:
-    """Collect the names in every listed object, and the JavaScript and
-    addresses. Raises if any object cannot be read."""
+class _Actions:
+    """What the actions, annotations and file references of a document do."""
+
+    def __init__(self, generic: Any, resolve: Any) -> None:
+        self.generic = generic
+        self.resolve = resolve
+        self.not_inert: set[str] = set()
+        self.outward = False  # something is fetched or sent without a click
+        self.document_script = False
+        self.seen: set[tuple[int, bool]] = set()
+
+    def look(self, item: dict) -> None:
+        """One dictionary of the document."""
+        if "/OpenAction" in item:
+            self.action(item["/OpenAction"], auto=True)
+        if "/AA" in item:
+            triggers = self.resolve(item.raw_get("/AA"))
+            if isinstance(triggers, dict):
+                for key in triggers:
+                    self.action(triggers.raw_get(key), auto=True)
+        if "/A" in item:
+            self.action(item.raw_get("/A"), auto=False)
+        if "/Next" in item and "/S" in item:
+            self.action(item.raw_get("/Next"), auto=False)
+        # The document-level script name tree, which runs when the file opens.
+        if "/JavaScript" in item and isinstance(self.resolve(item.raw_get("/JavaScript")), dict):
+            self.document_script = True
+        annotations = self.resolve(item.raw_get("/Annots")) if "/Annots" in item else None
+        if isinstance(annotations, list):
+            for entry in annotations:
+                annotation = self.resolve(entry)
+                if isinstance(annotation, dict) and str(
+                    annotation.get("/Subtype")
+                ) not in _INERT_ANNOTATIONS:
+                    self.not_inert.add("an annotation that can play, open or run something")
+        if str(item.get("/FS")) == "/URL" or (
+            isinstance(item, self.generic.StreamObject) and "/F" in item
+        ) or ("/Ref" in item and str(item.get("/Subtype")) == "/Form"):
+            self.not_inert.add("content kept outside the file")
+
+    def action(self, value: Any, *, auto: bool) -> None:
+        pending = [value]
+        while pending:
+            item = self.resolve(pending.pop())
+            if (id(item), auto) in self.seen:
+                continue
+            self.seen.add((id(item), auto))
+            if isinstance(item, list):
+                # A destination names a page; a /Next list holds actions.
+                pending += [e for e in item if isinstance(self.resolve(e), dict)]
+                continue
+            # An attribute object (/O) and a page are not actions.
+            if not isinstance(item, dict) or "/S" not in item or "/O" in item:
+                continue
+            if "/Next" in item:
+                pending.append(item.raw_get("/Next"))
+            kind = str(item["/S"])
+            if kind in _INERT_ACTIONS:
+                continue
+            if kind == "/URI":
+                target = item.get("/URI")
+                if isinstance(target, bytes):
+                    target = target.decode("latin-1")
+                if not auto and _LINK_RE.match(str(target)):
+                    continue
+            if auto and kind in ("/URI", "/GoToR", "/GoToE", "/SubmitForm", "/ImportData"):
+                self.outward = True
+            self.not_inert.add("an action that runs something or reaches outside the file")
+
+
+def _walk(
+    pypdf: Any, reader: Any, data: bytes, names: set[str], texts: list[str],
+    found_actions: list[_Actions],
+) -> None:
+    """Collect the names in every object that is listed or referred to, and the
+    JavaScript and addresses, and judge the actions. Raises, after reading what
+    it can, if any object could not be read."""
     generic = pypdf.generic
     listed = _listed_objects(reader)
     if len(listed) > _MAX_OBJECTS:
         raise _Unread("too many objects")
+    in_tables = set(listed)
+    problems: list[str] = []
+    cache: dict[tuple[int, int], Any] = {}
     nodes = kept = 0
+
+    def written_as_null(number: int, generation: int) -> bool:
+        offset = reader.xref.get(generation, {}).get(number)
+        return offset is not None and _NULL_OBJECT_RE.match(data, offset) is not None
+
+    written: set[int] | None = None
+
+    def is_written(number: int) -> bool:
+        """pypdf searches the whole file for an unlisted object each time it is
+        asked, so look once for every object the file writes."""
+        nonlocal written
+        if written is None:
+            written = {int(m.group(1)) for m in _OBJECT_HEADER_RE.finditer(data)}
+        return number in written
+
+    def resolve(value: Any) -> Any:
+        """The object a value refers to, read once; None if there is none."""
+        if not isinstance(value, generic.IndirectObject):
+            return value
+        key = (value.idnum, value.generation)
+        if key not in cache:
+            if len(cache) >= _MAX_OBJECTS:
+                raise _Unread("too many objects")
+            cache[key] = None
+            if key not in in_tables and not is_written(key[0]):
+                return None  # a reference to nothing, which is legal
+            try:
+                found = reader.get_object(generic.IndirectObject(*key, reader))
+            except Exception as e:  # noqa: BLE001 - this object only
+                problems.append(f"an object could not be read ({e.__class__.__name__})")
+                return None
+            if found is None or isinstance(found, generic.NullObject):
+                # pypdf gives this, without raising, for a damaged object
+                # stream. A reference to nothing is legal.
+                if key in in_tables and not written_as_null(*key):
+                    problems.append("a listed object could not be read")
+                return None
+            if key not in in_tables:
+                problems.append("an object is used that the tables do not list")
+            cache[key] = found
+        return cache[key]
 
     def keep(value: Any) -> None:
         """A string or stream that holds a script or an address."""
         nonlocal kept
-        if isinstance(value, generic.IndirectObject):
-            value = value.get_object()
+        value = resolve(value)
         if isinstance(value, generic.StreamObject):
             value = value.get_data()
         if isinstance(value, bytes):
@@ -154,30 +303,58 @@ def _walk(pypdf: Any, reader: Any, names: set[str], texts: list[str]) -> None:
             texts.append(value[: _MAX_TEXT - kept])
             kept += len(texts[-1])
 
-    stack: list[Any] = [reader.trailer]
-    for number, generation in [(0, 0), *listed]:
-        if number:
-            found = reader.get_object(generic.IndirectObject(number, generation, reader))
-            # pypdf returns this, without raising, for a damaged object stream.
-            if found is None or isinstance(found, generic.NullObject):
-                raise _Unread("a listed object could not be read")
-            stack.append(found)
-        while stack:
-            item = stack.pop()
-            nodes += 1
-            if nodes > _MAX_NODES:
-                raise _Unread("too many entries")
-            if isinstance(item, dict):
-                for key, value in item.items():
-                    name = str(key)
-                    names.add(name)
-                    if name in ("/JS", "/URI") and not isinstance(value, generic.NameObject):
+    actions = _Actions(generic, resolve)
+    found_actions.append(actions)
+    references = [generic.IndirectObject(n, g, reader) for n, g in listed]
+    stack: list[Any] = [*references, reader.trailer]
+    walked: set[tuple[int, int]] = set()
+    while stack:
+        item = stack.pop()
+        if isinstance(item, generic.IndirectObject):
+            key = (item.idnum, item.generation)
+            if key in walked:
+                continue
+            walked.add(key)
+            item = resolve(item)
+        nodes += 1
+        if nodes > _MAX_NODES:
+            raise _Unread("too many entries")
+        if isinstance(item, dict):
+            actions.look(item)
+            for key, value in item.items():
+                name = str(key)
+                names.add(name)
+                if name in ("/JS", "/URI") and not isinstance(value, generic.NameObject):
+                    try:
                         keep(value)
-                    stack.append(value)
-            elif isinstance(item, list):
-                stack.extend(item)
-            elif isinstance(item, generic.NameObject):
-                names.add(str(item))
+                    except _Unread:
+                        raise
+                    except Exception as e:  # noqa: BLE001 - this value only
+                        problems.append(f"a script could not be read ({e.__class__.__name__})")
+                stack.append(value)
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, generic.NameObject):
+            names.add(str(item))
+    if problems:
+        raise _Unread(problems[0])
+
+
+def _parsed_actions(names: set[str], found: list[_Actions]) -> list[str]:
+    """What the parsed objects show the file doing by itself. The code's floor
+    rests on these, so a byte search never adds to them."""
+    actions = found[0] if found else None
+    by_itself = bool(names & {"/OpenAction", "/AA"}) or bool(
+        actions and actions.document_script
+    )
+    facts = []
+    if "/Launch" in names:
+        facts.append("launch")
+    if names & {"/JS", "/JavaScript"} and by_itself:
+        facts.append("auto-script")
+    if actions and actions.outward:
+        facts.append("outward")
+    return facts
 
 
 def _set_flags(info: PdfInfo, keywords: set[str]) -> None:
@@ -249,8 +426,10 @@ def analyze(data: bytes, texts: list[str] | None = None) -> tuple[PdfInfo | None
 
     names: set[str] = set()
     found_texts: list[str] = []
+    found_actions: list[_Actions] = []
+    info.walked = False
     try:
-        _walk(pypdf, reader, names, found_texts)
+        _walk(pypdf, reader, data, names, found_texts, found_actions)
         info.walked = True
     except _OutOfTime:
         errors.append("pdf.walk: time limit reached")
@@ -260,8 +439,14 @@ def analyze(data: bytes, texts: list[str] | None = None) -> tuple[PdfInfo | None
         errors.append(f"pdf.walk: {e.__class__.__name__}")
     if texts is not None:
         texts.extend(found_texts)
+    info.parsed_actions = _parsed_actions(names, found_actions)
+    if found_actions:
+        info.not_inert = sorted(found_actions[0].not_inert)
     if info.walked:
-        info.unconfirmed_keywords = [k for k in _LONG_NAMES if k in raw and k not in names]
+        info.unconfirmed_keywords = [
+            name for name, pattern in _LONG_NAME_RES
+            if name not in names and pattern.search(data)
+        ]
         _set_flags(info, names)
         info.suspicious_keywords += info.unconfirmed_keywords
     else:
