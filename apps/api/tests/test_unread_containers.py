@@ -87,3 +87,43 @@ def test_ordinary_files_are_not_reported(data):
         for e in errors
         for mark in ("follows other data", "unpacked", "starts further", "XML form")
     ), errors
+
+
+def _ole_holding_zip(*names: str) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in names:
+            archive.writestr(name, "<x/>")
+    return b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504) + buffer.getvalue() + bytes(512)
+
+
+_THEME = ("[Content_Types].xml", "_rels/.rels", "theme/theme/theme1.xml")
+
+
+@pytest.mark.parametrize(
+    "names,noted",
+    [
+        (_THEME, False),
+        ((*_THEME, "theme/theme/_rels/themeManager.xml.rels"), False),
+        ((*_THEME, "word/document.xml"), True),
+        ((*_THEME, "theme/payload.exe"), True),
+        (("[Content_Types].xml", "_rels/.rels"), True),
+    ],
+)
+def test_the_theme_inside_a_legacy_office_file_is_not_an_appended_package(names, noted):
+    from verdict_api.analyzers.detect import detect
+
+    warnings: list[str] = []
+    assert detect(_ole_holding_zip(*names), warnings).detected == "ole"
+    assert any("follows other data" in w for w in warnings) is noted
+
+
+def test_a_theme_behind_anything_but_a_legacy_office_file_is_still_noted():
+    from verdict_api.analyzers.detect import detect
+
+    warnings: list[str] = []
+    detect(b"\n" + _ole_holding_zip(*_THEME), warnings)
+    assert any("follows other data" in w for w in warnings)

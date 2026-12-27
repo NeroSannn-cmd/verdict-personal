@@ -74,31 +74,52 @@ def _zip_follows_data(data: bytes) -> bool:
     return found is not None and data[found[0] : found[0] + 4] == b"PK\x01\x02"
 
 
-def _zip_lists_content_types(data: bytes) -> bool | None:
-    """Whether the ZIP directory names ``[Content_Types].xml``, the part every
-    Office package has. None if the directory cannot be read to its end.
+def _zip_names(data: bytes) -> tuple[list[bytes], bool]:
+    """The entry names in the ZIP directory, lower-cased, and whether it was
+    read to its end.
 
     Only the fixed fields of each record are read; nothing is unpacked.
     """
+    names: list[bytes] = []
     found = _zip_directory(data)
     if found is None:
-        return None
+        return names, False
     pos, end = found
     for _ in range(_MAX_DIRECTORY_ENTRIES):
         if pos >= end:
             break
         if pos + 46 > end or data[pos : pos + 4] != b"PK\x01\x02":
-            return None
+            return names, False
         name_len = int.from_bytes(data[pos + 28 : pos + 30], "little")
         extra_len = int.from_bytes(data[pos + 30 : pos + 32], "little")
         comment_len = int.from_bytes(data[pos + 32 : pos + 34], "little")
-        if (
-            name_len == len(_CONTENT_TYPES)
-            and data[pos + 46 : pos + 46 + name_len].lower() == _CONTENT_TYPES
-        ):
-            return True
+        names.append(data[pos + 46 : pos + 46 + name_len].lower())
         pos += 46 + name_len + extra_len + comment_len
-    return False if pos == end else None
+    return names, pos == end
+
+
+def _zip_lists_content_types(data: bytes) -> bool | None:
+    """Whether the ZIP directory names ``[Content_Types].xml``, the part every
+    Office package has. None if the directory cannot be read to its end.
+    """
+    names, complete = _zip_names(data)
+    if _CONTENT_TYPES in names:
+        return True
+    return False if complete else None
+
+
+def _is_office_theme(data: bytes) -> bool:
+    """True if the archive holds nothing but an Office theme.
+
+    Word and Excel keep the theme of a legacy .doc or .xls as a small package
+    inside the file, so finding one is not a sign of anything appended.
+    """
+    names, complete = _zip_names(data)
+    return complete and any(n.startswith(b"theme/") for n in names) and all(
+        n in (_CONTENT_TYPES, b"_rels/.rels")
+        or (n.startswith(b"theme/") and n.endswith((b".xml", b".xml.rels")))
+        for n in names
+    )
 
 
 def detect(data: bytes, warnings: list[str] | None = None) -> FileType:
@@ -114,7 +135,11 @@ def detect(data: bytes, warnings: list[str] | None = None) -> FileType:
         return result
     # An archive or document behind other data gets no analysis of its own.
     # Say so.
-    if result.detected not in ("ooxml", "zip") and data[:4] not in _ZIP_MAGICS:
+    if (
+        result.detected not in ("ooxml", "zip")
+        and data[:4] not in _ZIP_MAGICS
+        and not (result.detected == "ole" and _is_office_theme(data))
+    ):
         if _zip_lists_content_types(data):
             warnings.append(
                 "detect: an Office package follows other data in this file; "
