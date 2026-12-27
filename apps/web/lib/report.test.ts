@@ -79,12 +79,16 @@ test("a clean verdict lists what was checked", () => {
 
 test("an unknown verdict with nothing found says it was not fully analysed", () => {
   const coverage = { complete: false, checked: [], not_checked: ["RTF content"] };
-  const out = verdictExplainer(report({ verdict: { label: "unknown" }, coverage }));
+  const quiet = { label: "unknown" as const, evidence_found: false };
+  const out = verdictExplainer(report({ verdict: quiet, coverage }));
   assert.match(out!.body, /^No red flag found, not fully analysed\..*RTF content/);
-  const found = verdictExplainer(
-    report({ verdict: { label: "unknown" }, coverage, yara_hits: [{ rule: "R" }] }),
-  );
-  assert.doesNotMatch(found!.body, /No red flag/);
+  // A packed program or a kernel driver: the code says it found something.
+  for (const evidence_found of [true, null, undefined]) {
+    const found = verdictExplainer(
+      report({ verdict: { label: "unknown", evidence_found }, coverage }),
+    );
+    assert.doesNotMatch(found!.body, /No red flag/);
+  }
 });
 
 test("a stored report without coverage is never shown as fully analysed", () => {
@@ -112,4 +116,10 @@ test("without an override the long report is shown, then the summary", () => {
 
 test("a busy server says when to retry", () => {
   assert.match(errorMessage(503, '{"detail":"busy"}', "10"), /try again in 10 s/);
+});
+
+test("an empty coverage record, as an old report is served, says so", () => {
+  const coverage = { complete: false, checked: [], not_checked: [] };
+  const out = verdictExplainer(report({ verdict: { label: "clean" }, coverage }));
+  assert.match(out!.body, /does not record what was checked/);
 });

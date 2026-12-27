@@ -827,6 +827,16 @@ def _any_signal(result: AnalysisResult) -> bool:
     )
 
 
+def _evidence_found(result: AnalysisResult) -> bool:
+    """Whether the page may say that no red flag was found."""
+    ole, pdf = result.ole, result.pdf
+    return (
+        _any_signal(result)
+        or (ole is not None and bool(ole.has_macros or ole.external_loading))
+        or (pdf is not None and bool(pdf.has_javascript or pdf.not_inert))
+    )
+
+
 def _bound_by_evidence(
     result: AnalysisResult, label: VerdictLabel, confidence: float
 ) -> tuple[VerdictLabel, float, str | None]:
@@ -858,6 +868,7 @@ def _bound_by_evidence(
 
 def _floored_without_model(result: AnalysisResult, verdict: LlmVerdict) -> LlmVerdict:
     """Apply the floor when the model gave no usable label."""
+    verdict = verdict.model_copy(update={"evidence_found": _evidence_found(result)})
     label, confidence, why = _bound_by_evidence(result, verdict.label, verdict.confidence)
     if why is None:
         return verdict
@@ -1223,6 +1234,7 @@ def _make_verdict(
         cost_usd=cost_usd,
         decisive_signals=signals,
         model_commentary=commentary,
+        evidence_found=_evidence_found(result),
     )
 
 

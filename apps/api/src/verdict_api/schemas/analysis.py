@@ -292,6 +292,9 @@ class LlmVerdict(BaseModel):
     # The model's own summary, when the code set a different label: the summary
     # above is then the code's.
     model_commentary: str | None = Field(None, max_length=4000)
+    # Whether the code found anything in or about the file that speaks against
+    # it. None where no chain ran, as on an older stored report.
+    evidence_found: bool | None = None
     model: str | None = None                               # Sonnet model id
     latency_ms: int | None = None
     cost_usd: float | None = None

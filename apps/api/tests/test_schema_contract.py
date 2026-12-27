@@ -162,6 +162,7 @@ EXPECTED_LLM_VERDICT_FIELDS: dict[str, str] = {
     # Long-form Sonnet output. Rendered with `react-markdown` + sanitiser.
     "report_markdown": "str | None",
     "model_commentary": "str | None",
+    "evidence_found": "bool | None",
     # Sonnet model id — surfaced in the cost/latency footer.
     "model": "str | None",
     "latency_ms": "int | None",

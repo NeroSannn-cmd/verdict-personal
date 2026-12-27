@@ -149,3 +149,24 @@ def test_olevba_is_not_left_to_guess_a_type(monkeypatch, data):
     _info, errors = office.analyze(data)
     assert calls == []
     assert any("macros were not checked" in e for e in errors)
+
+
+@pytest.mark.parametrize("chunks,read", [(3, 3), (40, 31)], ids=["whole", "over-the-limit"])
+async def test_a_refused_body_is_read_before_the_reply(chunks, read):
+    gate = AdmissionMiddleware(None)
+    gate.held = gate.RUNNING + gate.WAITING
+    taken: list[int] = []
+    sent: list[dict] = []
+
+    async def receive():
+        taken.append(1)
+        return {"type": "http.request", "body": bytes(1024 * 1024),
+                "more_body": len(taken) < chunks}
+
+    async def send(message):
+        sent.append({**message, "read": len(taken)})
+
+    scope = {"type": "http", "method": "POST", "path": "/v1/analyze", "headers": []}
+    await gate(scope, receive, send)
+    assert sent[0]["status"] == 503
+    assert sent[0]["read"] == read

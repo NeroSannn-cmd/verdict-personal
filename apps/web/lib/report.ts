@@ -13,6 +13,8 @@ export interface LlmVerdict {
   decisive_signals?: string[];
   /** The model's own words, when the code set a different label. */
   model_commentary?: string | null;
+  /** Whether the code found anything against the file. Null on older reports. */
+  evidence_found?: boolean | null;
 }
 
 export interface IocBundle {
@@ -95,7 +97,8 @@ export interface PdfInfo {
   has_embedded_files?: boolean;
   has_launch_actions?: boolean;
   has_open_action?: boolean;
-  walked?: boolean;
+  /** Null on a stored report that did not record it. */
+  walked?: boolean | null;
   embedded_filenames?: string[];
 }
 
@@ -215,32 +218,19 @@ export function reportText(verdict: LlmVerdict | null): string {
   return [summary, COMMENTARY, commentary, rest].filter(Boolean).join("\n\n");
 }
 
-function foundNothing(report: AnalysisResult): boolean {
-  const { yara_hits, lolbas_hits, ioc_reputation, pe, ole, pdf, behavior_markers } = report;
-  return !(
-    yara_hits?.length ||
-    lolbas_hits?.length ||
-    behavior_markers?.length ||
-    ioc_reputation?.some((r) => r.malicious) ||
-    pe?.suspicious_imports?.length ||
-    ole?.autoexec_triggers?.length ||
-    ole?.suspicious_patterns?.length ||
-    pdf?.has_javascript ||
-    pdf?.has_launch_actions
-  );
-}
-
 /** What a label does and does not mean, from what was actually checked. */
 export function verdictExplainer(report: AnalysisResult): { title: string; body: string } | null {
   const label = report.verdict?.label ?? null;
   const coverage = report.coverage;
   // A report stored before coverage was recorded counts as not fully analysed.
   const complete = coverage?.complete === true;
-  const missed = coverage?.not_checked.length
-    ? ` Not checked: ${coverage.not_checked.join("; ")}.`
-    : coverage
-      ? ""
-      : " This report does not record what was checked.";
+  // The API fills an empty record into a report stored before it kept one.
+  const recorded = Boolean(coverage && (coverage.checked.length || coverage.not_checked.length));
+  const missed = !recorded
+    ? " This report does not record what was checked."
+    : coverage?.not_checked.length
+      ? ` Not checked: ${coverage.not_checked.join("; ")}.`
+      : "";
   if (label === null) {
     return {
       title: "No verdict",
@@ -264,7 +254,7 @@ export function verdictExplainer(report: AnalysisResult): { title: string; body:
   }
   if (label === "unknown") {
     const lead =
-      !complete && foundNothing(report)
+      !complete && report.verdict?.evidence_found === false
         ? "No red flag found, not fully analysed."
         : "This file was not judged clean or malicious.";
     return {

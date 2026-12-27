@@ -92,6 +92,22 @@ class AdmissionMiddleware:
         # A semaphore belongs to the loop it was first used on.
         self._slots: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
+    async def _discard_body(self, receive: Receive) -> None:
+        """Read and drop a body that will be refused, up to the body limit and
+        while it keeps arriving. Nothing of it is kept."""
+        read = 0
+        try:
+            async with asyncio.timeout(self.BODY_IDLE_SECONDS):
+                while read <= HARD_BODY_LIMIT:
+                    message = await receive()
+                    if message["type"] != "http.request":
+                        return
+                    read += len(message.get("body", b""))
+                    if not message.get("more_body"):
+                        return
+        except TimeoutError:
+            return
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not (
             scope["type"] == "http"
@@ -101,6 +117,9 @@ class AdmissionMiddleware:
             await self.app(scope, receive, send)
             return
         if self.held >= self.RUNNING + self.WAITING:
+            # A reply sent while the body is still arriving is lost behind the
+            # web proxy, which then shows a network error.
+            await self._discard_body(receive)
             response = JSONResponse(
                 {"detail": "too many uploads are being analysed"},
                 503,

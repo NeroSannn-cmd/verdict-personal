@@ -178,3 +178,16 @@ def test_what_counts_as_a_container(detected, confidence, errors, exempt):
     kind = FileType(detected=detected, magic_hex="", confidence=confidence)
     result = _result().model_copy(update={"file_type": kind, "errors": errors})
     assert chain_mod._is_container(result) is exempt
+
+
+@pytest.mark.parametrize("parts,found", [
+    ({}, False),
+    ({"pe": PeInfo(is_driver=True)}, True),
+    ({"pe": PeInfo(sections=[{"name": "x", "entropy": 7.9}])}, True),
+    ({"pe": PeInfo(sections=[{"name": "x", "entropy": 6.9}])}, False),
+], ids=["nothing", "driver", "packed", "below"])
+async def test_the_verdict_says_whether_anything_was_found(
+    installed_client, parts, found,  # noqa: F811
+):
+    _result_, verdict = await _verdict(installed_client, parts, "unknown")
+    assert verdict.evidence_found is found
