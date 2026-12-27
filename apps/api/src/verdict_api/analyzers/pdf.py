@@ -13,19 +13,16 @@ What we extract for the M2 MVP:
 5. **/EmbeddedFile** — files attached inside the PDF. Used to smuggle
    secondary payloads past mail gateways that scan the outer container.
 6. **/URI** — outbound URLs, often phishing destinations on the click of an
-   annotation. We extract these into the IOC bundle in commit 5.
-7. **Suspicious-keyword surface** — same approach as ``office.py``: scan the
-   raw bytes for marker names. We do this in addition to the structured
-   pypdf walk because malformed PDFs (intentionally so, to evade scanners)
-   often have these markers without a navigable object tree.
+   annotation. They, and the JavaScript, are given to the indicator scans.
 
-Why both pypdf AND a raw-byte sniff:
-- pypdf can navigate a well-formed PDF and report structured facts. But the
-  malicious sample landscape is full of "barely-PDF" files — the spec is
-  forgiving enough that a stream object with a single ``/JS`` reference can
-  pwn a reader without a proper catalog. Raw-byte sniff catches those.
-- pypdf can also throw on malformed xref tables. The raw-byte fallback gives
-  us *something* even when pypdf bails out.
+Where the facts come from:
+- Every object the cross-reference tables list is read and decoded, object
+  streams included, so a compressed or ``#xx``-escaped name is found. A walk
+  that fails says so in ``errors``: the file was then not read.
+- Only if it fails are the raw bytes searched for the names instead. After a
+  sound walk the raw search only notes long names the walk did not meet
+  (``unconfirmed_keywords``): an object outside the tables. Short names such as
+  ``/JS`` turn up by chance in compressed data and are ignored.
 
 Robustness contract: never raises. Anything pypdf chokes on gets absorbed.
 Returns whatever combination of structured + byte-level facts we could
@@ -85,6 +82,14 @@ _SUSPICIOUS_KEYWORDS = [
 # by the time we scan, and we don't want to decode 25 MB of latin-1.
 _SUSPICIOUS_BYTES = [(k, k.encode("ascii")) for k in _SUSPICIOUS_KEYWORDS]
 
+# The walk over every listed object. Real documents hold hundreds to some
+# thousands of objects.
+_MAX_OBJECTS = 50_000
+_MAX_NODES = 1_000_000  # dictionaries, arrays and their entries together
+_MAX_TEXT = 256 * 1024  # characters of JavaScript and addresses kept
+# Names long enough not to appear by chance in compressed data.
+_LONG_NAMES = ("/JavaScript", "/Launch", "/OpenAction", "/EmbeddedFile", "/EmbeddedFiles")
+
 # Embedded filename pull — /F (file spec) entries inside /EmbeddedFile dicts.
 # Best-effort regex; structurally we'd want to walk the object tree but this
 # catches the common case where the filename is a literal string.
@@ -109,11 +114,88 @@ def _bounded_reader(pypdf: Any, stream: io.BytesIO) -> Any:
     return Reader(stream, strict=False)
 
 
-def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
+class _Unread(Exception):
+    pass
+
+
+def _listed_objects(reader: Any) -> list[tuple[int, int]]:
+    """``(number, generation)`` of each object in use."""
+    free = reader.xref_free_entry
+    listed = [
+        (number, generation)
+        for generation, table in reader.xref.items()
+        if generation != 65535
+        for number in table
+        if number and not free.get(generation, {}).get(number)
+    ]
+    listed += [(number, 0) for number in reader.xref_objStm]
+    return listed
+
+
+def _walk(pypdf: Any, reader: Any, names: set[str], texts: list[str]) -> None:
+    """Collect the names in every listed object, and the JavaScript and
+    addresses. Raises if any object cannot be read."""
+    generic = pypdf.generic
+    listed = _listed_objects(reader)
+    if len(listed) > _MAX_OBJECTS:
+        raise _Unread("too many objects")
+    nodes = kept = 0
+
+    def keep(value: Any) -> None:
+        """A string or stream that holds a script or an address."""
+        nonlocal kept
+        if isinstance(value, generic.IndirectObject):
+            value = value.get_object()
+        if isinstance(value, generic.StreamObject):
+            value = value.get_data()
+        if isinstance(value, bytes):
+            value = value[:_MAX_TEXT].decode("latin-1")
+        if isinstance(value, str) and kept < _MAX_TEXT:
+            texts.append(value[: _MAX_TEXT - kept])
+            kept += len(texts[-1])
+
+    stack: list[Any] = [reader.trailer]
+    for number, generation in [(0, 0), *listed]:
+        if number:
+            found = reader.get_object(generic.IndirectObject(number, generation, reader))
+            # pypdf returns this, without raising, for a damaged object stream.
+            if found is None or isinstance(found, generic.NullObject):
+                raise _Unread("a listed object could not be read")
+            stack.append(found)
+        while stack:
+            item = stack.pop()
+            nodes += 1
+            if nodes > _MAX_NODES:
+                raise _Unread("too many entries")
+            if isinstance(item, dict):
+                for key, value in item.items():
+                    name = str(key)
+                    names.add(name)
+                    if name in ("/JS", "/URI") and not isinstance(value, generic.NameObject):
+                        keep(value)
+                    stack.append(value)
+            elif isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, generic.NameObject):
+                names.add(str(item))
+
+
+def _set_flags(info: PdfInfo, keywords: set[str]) -> None:
+    info.suspicious_keywords = [k for k in _SUSPICIOUS_KEYWORDS if k in keywords]
+    info.has_javascript = bool(keywords & {"/JS", "/JavaScript"})
+    info.has_embedded_files = bool(keywords & {"/EmbeddedFile", "/EmbeddedFiles", "/EF"})
+    info.has_launch_actions = "/Launch" in keywords
+    info.has_open_action = "/OpenAction" in keywords
+    info.has_auto_action = bool(keywords & {"/OpenAction", "/AA"})
+    info.has_xfa = "/XFA" in keywords
+
+
+def analyze(data: bytes, texts: list[str] | None = None) -> tuple[PdfInfo | None, list[str]]:
     """Extract structured + byte-level facts from a PDF.
 
     Args:
         data: full file contents.
+        texts: JavaScript and addresses found in the objects are appended here.
 
     Returns:
         ``(PdfInfo or None, errors)``. ``None`` if we can't even start; usually
@@ -129,21 +211,9 @@ def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
     errors: list[str] = []
     info = PdfInfo()
 
-    # ---- Raw-byte keyword sniff (fast, works on malformed PDFs) ----
-    try:
-        seen: list[str] = []
-        for label, raw_pattern in _SUSPICIOUS_BYTES:
-            if raw_pattern in data:
-                seen.append(label)
-        info.suspicious_keywords = seen
-        # Booleans are cheap projections of the keyword set — handy for the LLM
-        # prompt to switch on without parsing the list.
-        info.has_javascript = "/JS" in seen or "/JavaScript" in seen
-        info.has_embedded_files = "/EmbeddedFile" in seen or "/EmbeddedFiles" in seen
-        info.has_launch_actions = "/Launch" in seen
-        info.has_open_action = "/OpenAction" in seen
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"pdf.bytescan: {e.__class__.__name__}")
+    # Used unless the walk below succeeds.
+    raw = {label for label, pattern in _SUSPICIOUS_BYTES if pattern in data}
+    _set_flags(info, raw)
 
     # ---- Embedded filename pull (still raw bytes — pypdf can miss these) ----
     try:
@@ -176,6 +246,26 @@ def analyze(data: bytes) -> tuple[PdfInfo | None, list[str]]:
     except Exception as e:  # noqa: BLE001
         errors.append(f"pdf.pypdf_open: {e.__class__.__name__}")
         return info, errors
+
+    names: set[str] = set()
+    found_texts: list[str] = []
+    try:
+        _walk(pypdf, reader, names, found_texts)
+        info.walked = True
+    except _OutOfTime:
+        errors.append("pdf.walk: time limit reached")
+    except _Unread as e:
+        errors.append(f"pdf.walk: {e}")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"pdf.walk: {e.__class__.__name__}")
+    if texts is not None:
+        texts.extend(found_texts)
+    if info.walked:
+        info.unconfirmed_keywords = [k for k in _LONG_NAMES if k in raw and k not in names]
+        _set_flags(info, names)
+        info.suspicious_keywords += info.unconfirmed_keywords
+    else:
+        _set_flags(info, raw | names)
 
     # Page count — pypdf computes this lazily, cap to bound CPU.
     try:

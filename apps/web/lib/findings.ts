@@ -100,7 +100,9 @@ function pdfGroup({ pdf }: Findable): FindingGroup[] {
         ...row("Embedded files", [found(pdf.has_embedded_files)]),
         ...row("Embedded file names", pdf.embedded_filenames ?? []),
       ],
-      note: "Found by a byte search: compressed or disguised names are missed.",
+      note: pdf.walked
+        ? "Read from the file's objects. Page text and images are not read."
+        : "The objects could not all be read; these come from a byte search, which misses compressed or disguised names.",
     },
   ];
 }

@@ -93,6 +93,7 @@ export interface PdfInfo {
   has_embedded_files?: boolean;
   has_launch_actions?: boolean;
   has_open_action?: boolean;
+  walked?: boolean;
   embedded_filenames?: string[];
 }
 

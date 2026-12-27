@@ -169,6 +169,7 @@ def _run_extractors(
     data: bytes,
     file_type: FileType,
     text: str,
+    extra_text: list[str] | None = None,
 ) -> tuple[
     object | None,  # PeInfo | None
     object | None,  # OleInfo | None
@@ -210,8 +211,14 @@ def _run_extractors(
             errors.append(f"office: {e.__class__.__name__}")
     elif detected == "pdf":
         try:
-            pdf_info, ext_errs = pdf_mod.analyze(data)
+            inside: list[str] = []
+            pdf_info, ext_errs = pdf_mod.analyze(data, inside)
             errors.extend(ext_errs)
+            # What compressed objects hold is scanned like the rest of the text.
+            if inside:
+                text = "\n".join([text, *inside])
+                if extra_text is not None:
+                    extra_text.extend(inside)
         except Exception as e:  # noqa: BLE001
             errors.append(f"pdf: {e.__class__.__name__}")
     elif detected == "zip":
@@ -286,11 +293,15 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
 
         # 3. Per-type + cross-cutting extractors.
         text = strings_mod.full_text(data)
+        inside: list[str] = []
         pe_info, ole_info, pdf_info, string_hits, iocs, yara_hits, errors = _run_extractors(
             data,
             file_type,
             text,
+            inside,
         )
+        if inside:
+            text = "\n".join([text, *inside])
         errors[:0] = detect_notes
 
         # 4. The file's OWN digests. Reputation lookups are given them apart from

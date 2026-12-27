@@ -194,6 +194,13 @@ class PdfInfo(BaseModel):
     has_embedded_files: bool = False
     has_launch_actions: bool = False
     has_open_action: bool = False
+    # An action that may run without a click (/OpenAction or /AA).
+    has_auto_action: bool = False
+    has_xfa: bool = False
+    # True when every listed object was read; the flags then come from them.
+    walked: bool = False
+    # Long names in the raw bytes that no listed object holds.
+    unconfirmed_keywords: list[str] = Field(default_factory=list)
     # /JS, /OpenAction, /Launch, /URI, ...
     suspicious_keywords: list[str] = Field(default_factory=list)
     embedded_filenames: list[str] = Field(default_factory=list)
