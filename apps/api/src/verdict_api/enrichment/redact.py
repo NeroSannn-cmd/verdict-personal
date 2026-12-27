@@ -48,7 +48,7 @@ def _browser_authority(scheme: str, rest: str) -> str | None:
 def has_two_readings(text: str) -> bool:
     """Whether some address in ``text`` names one host to a browser and another
     to other software."""
-    return "\\" in text and any(
+    return "\\" in text and "://" in text and any(
         _browser_authority(m.group(1), m.group(2)) is not None for m in _URL.finditer(text)
     )
 
