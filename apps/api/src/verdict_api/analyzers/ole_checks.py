@@ -1,5 +1,6 @@
-"""Facts about an OLE file that the macro scan does not report: encryption and
-Excel 4.0 (XLM) macro sheets.
+"""Facts about an OLE file that the macro scan does not report: encryption,
+Excel 4.0 (XLM) macro sheets, embedded objects, and whether it is an Office
+document at all.
 
 A password-encrypted Office file holds its contents, macros included, as
 ciphertext. The macro scan finds nothing in it, which must not read as "no
@@ -18,6 +19,7 @@ from verdict_api.schemas.analysis import OleInfo
 
 _FIB_MAGIC = b"\xec\xa5"  # [MS-DOC] FibBase.wIdent
 _FIB_ENCRYPTED = 0x0100
+_OFFICE_STREAMS = ("WordDocument", "Workbook", "Book", "PowerPoint Document")
 # [MS-PPT] CurrentUserAtom.headerToken of an encrypted presentation
 _PPT_ENCRYPTED = 0xF3D1C4DF
 _BIFF_BOF = (0x0009, 0x0209, 0x0409, 0x0809)
@@ -77,6 +79,16 @@ def _inspect(ole: Any, info: OleInfo, errors: list[str], triggers: set[str]) -> 
     for name in ("Workbook", "Book"):
         if ole.exists(name):
             _read_workbook(ole.openstream(name).read(), info, errors, triggers)
+
+    if not info.encrypted and not any(ole.exists(name) for name in _OFFICE_STREAMS):
+        errors.append(
+            "office: this OLE file is not a Word, Excel or PowerPoint document; "
+            "its contents were not analysed"
+        )
+    # Where Word and Excel keep the objects embedded in a document.
+    stored = ole.listdir(streams=False, storages=True)
+    if any(p[0].startswith("MBD") or (p[0] == "ObjectPool" and len(p) > 1) for p in stored):
+        errors.append("office: an embedded file was not analysed")
 
 
 def _read_workbook(

@@ -97,7 +97,8 @@ def test_a_huge_directory_is_refused_quickly_and_reported(count: int) -> None:
 def test_an_ordinary_directory_is_loaded_with_nothing_reported(count: int) -> None:
     info, errors = office.analyze(_storages(count))
     assert info is not None
-    assert errors == []
+    # Storages alone are not an Office document, which is the one thing noted.
+    assert [e for e in errors if "not a Word" not in e] == []
 
 
 def test_a_file_that_needs_difat_sectors_is_still_read() -> None:
@@ -116,7 +117,7 @@ def test_a_file_that_needs_difat_sectors_is_still_read() -> None:
     raw = "Root Entry".encode("utf-16le")
     root = struct.pack("<64sHBBIII16sIQQIQ", raw, len(raw) + 2, 5, 1,
                        _FREE, _FREE, 1, b"", 0, 0, 0, _END, 0)
-    name = "x".encode("utf-16le")
+    name = "WordDocument".encode("utf-16le")
     stream = struct.pack("<64sHBBIII16sIQQIQ", name, len(name) + 2, 2, 1,
                          _FREE, _FREE, _FREE, b"", 0, 0, 0, start, len(body))
     rest = list(range(109, n_fat))
@@ -134,5 +135,5 @@ def test_a_file_that_needs_difat_sectors_is_still_read() -> None:
 
 
 def test_the_compound_file_helper_is_unaffected() -> None:
-    _info, errors = office.analyze(compound_file([("x", b"y" * 10)]))
+    _info, errors = office.analyze(compound_file([("WordDocument", b"y" * 10)]))
     assert errors == []

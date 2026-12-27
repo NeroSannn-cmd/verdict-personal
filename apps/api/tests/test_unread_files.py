@@ -61,7 +61,10 @@ def test_an_encrypted_office_file_is_reported(data):
 @pytest.mark.parametrize("data", [
     compound_file([("WordDocument", _fib(0))]),
     compound_file([("WordDocument", _fib(0x0200))]),  # the neighbouring flag
-    compound_file([("Current User", bytes(12) + struct.pack("<I", 0xE391C05F))]),
+    compound_file([
+        ("PowerPoint Document", b"p"),
+        ("Current User", bytes(12) + struct.pack("<I", 0xE391C05F)),
+    ]),
     _xls(_record(0x000A)),
     _zip("[Content_Types].xml", "word/document.xml"),
 ], ids=["doc", "doc-other-flag", "ppt", "xls", "docx"])
@@ -101,7 +104,7 @@ def test_a_readable_vba_project_is_not_reported():
     source = literal_chunk(b"Attribute VB_Name = 1\nSub A()\nEnd Sub\n")
     filler = literal_chunk(b"'" * 3000)
     vba = compound_file(
-        [("x", b"\0" * 16 + b"Attribut\0"), ("m", vba_stream(source, filler, filler))]
+        [("WordDocument", b"\0" * 16 + b"Attribut\0"), ("m", vba_stream(source, filler, filler))]
     )
     info, errors = office.analyze(vba)
     assert info.macro_count == 1

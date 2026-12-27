@@ -24,7 +24,7 @@ pytest.importorskip("oletools.olevba")
 _FILLER = literal_chunk(b"'" * 3000)
 _SOURCE = literal_chunk(b"Attribute VB_Name = 1\nSub AutoOpen()\n Shell 1\nEnd Sub\n")
 # The scan finds a module by these bytes, three bytes into its compressed stream.
-_MARKER = ("x", b"\0" * 16 + b"Attribut\0")
+_MARKER = ("WordDocument", b"\0" * 16 + b"Attribut\0")
 
 
 def _module(*chunks: bytes) -> bytes:

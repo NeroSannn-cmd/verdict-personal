@@ -156,6 +156,16 @@ _OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 _MAX_OLE_PART_BYTES = 16 * 1024 * 1024
 _MAX_OLE_TOTAL_BYTES = 32 * 1024 * 1024
 
+# Embedded files are opened one level deep, only to tell a plain one (a chart's
+# workbook) from one with something in it that was not analysed.
+_MAX_EMBEDDED = 64
+_MAX_EMBEDDED_BYTES = 16 * 1024 * 1024  # per file
+_MAX_EMBEDDED_TOTAL_BYTES = 32 * 1024 * 1024  # all of them, and their .rels
+_PLAIN_SUFFIXES = (
+    ".xml", ".rels", ".vml", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".emf",
+    ".wmf", ".tif", ".tiff", ".svg",
+)
+
 
 def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
     """Extract macro + external-relationship facts from an Office document.
@@ -185,8 +195,9 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
         f"office: resource limit, {note}; the macro scan is incomplete"
         for note in sorted(budget.notes)
     )
+    unread: list[str] = []  # not about macros olevba could have read
     if data.startswith(_OLE_MAGIC):
-        ole_checks.inspect(data, info, errors, xlm_triggers)
+        ole_checks.inspect(data, info, unread, xlm_triggers)
     if info.encrypted:
         errors.append(
             "office: the file is password-encrypted; its contents and any macros "
@@ -199,6 +210,9 @@ def analyze(data: bytes) -> tuple[OleInfo | None, list[str]]:
         and not any(e.startswith(_MACRO_ERRORS) for e in errors)
     ):
         errors.append("office: a VBA project is present but no macro could be read")
+    errors.extend(unread)
+    if data[:2] == b"PK" and _has_unread_embedded(data):
+        errors.append("office: an embedded file was not analysed")
     # After the VBA check above, which must not count these as macros it can read.
     if info.has_xlm:
         info.has_macros = True
@@ -224,6 +238,87 @@ def _has_vba_part(data: bytes) -> bool:
             return any(n.lower().endswith("vbaproject.bin") for n in zf.namelist())
     except Exception:  # noqa: BLE001 - reported by the scans above
         return False
+
+
+def _has_unread_embedded(data: bytes) -> bool:
+    """True if a ZIP-based document carries a file that may hold something.
+
+    An embedded file is a part under ``embeddings/``, or any part that is itself
+    an OLE file or a ZIP, whatever it is called. A macro-free Office package
+    with nothing loaded from outside is the one kind passed over. Also True
+    when the limits stop the check.
+    """
+    found = total = 0
+    try:
+        with _olevba_limits.limits() as budget, zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for zinfo in zf.infolist()[:_MAX_ZIP_ENTRIES]:
+                name = zinfo.filename.lower()
+                if name.endswith("/"):
+                    continue
+                try:
+                    with zf.open(zinfo) as fh:
+                        head = fh.read(len(_OLE_MAGIC))
+                        is_container = head == _OLE_MAGIC or head[:4] == b"PK\x03\x04"
+                        if head == _OLE_MAGIC and name.endswith("vbaproject.bin"):
+                            is_container = False  # olevba reads it
+                        if not is_container and "embeddings/" not in name:
+                            continue
+                        found += 1
+                        body = head + fh.read(_MAX_EMBEDDED_BYTES)
+                except Exception:  # noqa: BLE001 - a part that cannot be read
+                    return True
+                total += len(body)
+                if found > _MAX_EMBEDDED or len(body) > _MAX_EMBEDDED_BYTES:
+                    return True
+                plain_size = _plain_package_size(body)
+                if plain_size is None:
+                    return True
+                total += plain_size
+                if total > _MAX_EMBEDDED_TOTAL_BYTES:
+                    return True
+            # A part the limits cut or left out may have been a container.
+            return bool(budget.notes)
+    except _olevba_limits.LimitReached:
+        return True
+    except Exception:  # noqa: BLE001 - reported by the scans above
+        return False
+
+
+def _plain_package_size(body: bytes) -> int | None:
+    """The unpacked size of the ``.rels`` parts of an Office package that holds
+    only markup and pictures and loads nothing. None for anything else."""
+    if body[:4] != b"PK\x03\x04":
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            entries = zf.infolist()
+            if len(entries) > _MAX_ZIP_ENTRIES:
+                return None
+            names = [e.filename.lower() for e in entries]
+            if "[content_types].xml" not in names:
+                return None
+            for name in names:
+                if name.startswith(_XLM_PART_PREFIX) or "embeddings/" in name:
+                    return None
+                settings = "printersettings" in name and name.endswith(".bin")
+                if not (name.endswith(("/", *_PLAIN_SUFFIXES)) or settings):
+                    return None
+            # ``zipfile`` returns no more than the declared size.
+            size = sum(e.file_size for e in entries if _RELS_FILENAME_RE.search(e.filename))
+            if size > _MAX_RELS_ENTRY_BYTES:
+                return None
+            for entry in entries:
+                with zf.open(entry) as fh:
+                    head = fh.read(len(_OLE_MAGIC))
+                if head == _OLE_MAGIC or head[:4] == b"PK\x03\x04":
+                    return None
+        errors: list[str] = []
+        loading: list[str] = []
+        xlm: list[str] = []
+        _extract_external_relationships(body, errors, loading, xlm)
+    except Exception:  # noqa: BLE001 - unreadable, so not known to be plain
+        return None
+    return None if errors or loading or xlm else size
 
 
 def _scan(data: bytes, info: OleInfo, errors: list[str]) -> bool:
@@ -440,7 +535,9 @@ def _defined_triggers(zip_bytes: bytes, errors: list[str]) -> set[str]:
                 with zf.open(zinfo) as fh:
                     raw = fh.read(limit + 1)
                 if len(raw) > limit:
-                    errors.append("office: the workbook part is too large; names were cut")
+                    note = "office: the workbook part is too large; names were cut"
+                    if note not in errors:
+                        errors.append(note)
                     raw = raw[:limit]
                 total += len(raw)
                 for tag in _DEFINED_NAME_RE.finditer(_decode_xml(raw)):
@@ -450,6 +547,8 @@ def _defined_triggers(zip_bytes: bytes, errors: list[str]) -> set[str]:
                         value = html.unescape(attr.group(2) or attr.group(3) or "")
                         if trigger := ole_checks.auto_trigger(value):
                             triggers.add(trigger)
+                if total >= _MAX_RELS_TOTAL_BYTES:  # the budget is spent
+                    break
     except _olevba_limits.LimitReached:
         errors.append("office: resource limit; the workbook names were not all read")
     except Exception as e:  # noqa: BLE001
