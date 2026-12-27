@@ -92,7 +92,10 @@ _ACTIVE_ACTIONS = (
     "ppaction://program", "ppaction://macro", "ppaction://ole", "ppaction://hlinkfile",
 )
 # Spreadsheet elements whose text is a formula, where "|" asks another program.
-_FORMULA_ELEMENTS = frozenset({"f", "formula", "formula1", "formula2", "definedName"})
+_FORMULA_ELEMENTS = frozenset({
+    "f", "formula", "formula1", "formula2", "definedName",
+    "calculatedColumnFormula", "totalsRowFormula",
+})
 _QUOTED_RE = re.compile(r'"[^"]*"')
 # Functions that fetch from outside or call into the machine.
 _OUTWARD_FORMULA_RE = re.compile(
@@ -228,8 +231,12 @@ class _PartScan:
 
     def end(self, name: str) -> None:
         if name.rpartition("}")[2] in _FORMULA_ELEMENTS and self.formula:
-            # A pipe inside a quoted string is only text.
-            bare = _QUOTED_RE.sub("", "".join(self.formula))
+            bare = "".join(self.formula)
+            # A pipe inside a quoted string is only text. A quoted sheet name or a
+            # bracketed column name may hold a '"' of its own, which would pair with
+            # another and hide what lies between, so then nothing is left out.
+            if "'" not in bare and "[" not in bare:
+                bare = _QUOTED_RE.sub("", bare)
             self.formula = []
             if "|" in bare:
                 raise _Active("a formula that can start another program")

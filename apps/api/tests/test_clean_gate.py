@@ -145,6 +145,20 @@ _NOT_CLEAN = {
     "main-part-kind": (package({"word/document.xml": "<worksheet/>"}), "a.docx"),
     "web-formula": (xlsx('_xlfn.WEBSERVICE("http://files.example.com")'), "a.xlsx"),
     "pipe-after-literal": (xlsx('"a"&cmd|\'/c x\'!A0'), "a.xlsx"),
+    "pipe-between-sheet-names": (
+        xlsx("'a\"b'!A1+cmd|'/c x'!A0+'c\"d'!A1"), "a.xlsx"
+    ),
+    "web-between-sheet-names": (xlsx("'a\"'!A1&WEBSERVICE(A2)&'b\"'!A1"), "a.xlsx"),
+    "pipe-between-column-names": (
+        xlsx("SUM(T[a\"])+cmd|\' /c x\'!A0+SUM(T[b\"])"), "a.xlsx"
+    ),
+    "web-between-column-names": (xlsx('T[a"]&WEBSERVICE(A2)&T[b"]'), "a.xlsx"),
+    "table-column-formula": (xlsx("1", **{"xl/tables/table1.xml": (
+        "<table><calculatedColumnFormula>cmd|'/c x'!A0</calculatedColumnFormula></table>"
+    )}), "a.xlsx"),
+    "table-total-formula": (xlsx("1", **{"xl/tables/table1.xml": (
+        "<table><totalsRowFormula>cmd|'/c x'!A0</totalsRowFormula></table>"
+    )}), "a.xlsx"),
     "pdf-gotor": (table_pdf({
         1: CATALOG % b"/OpenAction<</S/GoToR/F(a.pdf)>>", 2: PAGES}), "a.pdf"),
     "legacy-office": (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "a.doc"),
