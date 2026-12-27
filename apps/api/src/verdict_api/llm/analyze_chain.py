@@ -37,6 +37,7 @@ from verdict_api.analyzers.coverage import TEXT_BUDGET, unread_errors
 from verdict_api.config import settings
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
+from verdict_api.enrichment.redact import redacted_view, scrub_text
 from verdict_api.llm._prompt_safety import (
     NO_FEED_NOTICE,
     UNTRUSTED_TAG_CONTRACT,
@@ -1288,7 +1289,7 @@ def _sample_text(result: AnalysisResult, data: bytes | None) -> str | None:
     if data is None or result.file_type.detected not in ("text", "script"):
         return None
     encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    return data.decode(encoding, errors="replace")
+    return scrub_text(data.decode(encoding, errors="replace"))
 
 
 def _cut_text(text: str, omitted: list[str]) -> str:
@@ -1343,6 +1344,7 @@ def _build_evidence(
     had by writing a word in the file. PDF suspicious_keywords are bucketed by
     weight so the model sees structured signal rather than a flat list.
     """
+    result = redacted_view(result)
     pe = result.pe
     ole = result.ole
     pdf = result.pdf
@@ -1580,6 +1582,7 @@ def _build_evidence(
 
 
 def _build_enrich_prompt(result: AnalysisResult, triage_summary: str) -> str:
+    result = redacted_view(result)
     iocs = result.iocs
     iocs_block = wrap_untrusted(
         f"ipv4={iocs.ipv4[:10]} domains={iocs.domains[:10]} "

@@ -1,0 +1,105 @@
+"""Take credentials and personal addresses out of what leaves the report.
+
+The local report keeps every value as found. The model prompts and the detection
+rules get a URL without userinfo, query or fragment, and an email address without
+its local part. A secret written any other way in a file's text is still sent.
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+
+from verdict_api.schemas.analysis import AnalysisResult
+
+REDACTED = "[redacted]"
+_URL = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^\s\"'<>]*)")
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}"
+    r"@((?:[A-Za-z0-9-]{1,63}\.){1,16}[A-Za-z]{2,24})"
+)
+_AUTHORITY_END = re.compile(r"[/?#]")
+_HOSTPORT = re.compile(r"(\[[^\[\]]*\]|[^\[\]:]*)(:[0-9]*)?")
+
+
+def _url_parts(rest: str) -> tuple[str, str, str]:
+    """(userinfo, host and path, what follows) of a URL without its scheme."""
+    end = _AUTHORITY_END.search(rest)
+    authority = rest[: end.start()] if end else rest
+    userinfo, _, address = authority.rpartition("@")
+    # "user:pa/ss@host": an unencoded mark in a password ends the host early.
+    if not userinfo and "@" in rest[len(authority):] and not _HOSTPORT.fullmatch(address):
+        return rest, "", ""
+    tail = rest[len(userinfo) + 1:] if userinfo else rest
+    for mark in "?#":
+        tail = tail.split(mark, 1)[0]
+    return userinfo, tail, rest[len(userinfo) + bool(userinfo) + len(tail):]
+
+
+def strip_url(url: str) -> str:
+    """The URL without userinfo, query or fragment."""
+    match = _URL.match(url)
+    if match is None:
+        return url
+    _userinfo, kept, _after = _url_parts(match.group(2))
+    return match.group(1) + (kept or REDACTED)
+
+
+def scrub_text(text: str) -> str:
+    """Strip every URL in ``text``, then mask the local part of email addresses."""
+    text = _URL.sub(lambda m: m.group(1) + (_url_parts(m.group(2))[1] or REDACTED), text)
+    return _EMAIL.sub(r"***@\1", text)
+
+
+def userinfo_of(urls: list[str]) -> str:
+    """Lower-cased text of every userinfo part. A host name or hash found only
+    there is part of a credential, not an indicator."""
+    found = []
+    for url in urls:
+        match = _URL.match(url)
+        if match:
+            found.append(_url_parts(match.group(2))[0])
+    return " ".join(found).lower()
+
+
+def secret_parts(urls: list[str]) -> str:
+    """Lower-cased text of everything stripped from ``urls``."""
+    found = []
+    for url in urls:
+        match = _URL.match(url)
+        if match:
+            userinfo, _kept, after = _url_parts(match.group(2))
+            found += (userinfo, after)
+    return urllib.parse.unquote(" ".join(found)).lower()
+
+
+def redacted_view(result: AnalysisResult) -> AnalysisResult:
+    """A copy of ``result`` fit to build a prompt from."""
+    iocs, ole = result.iocs, result.ole
+    secret = secret_parts(iocs.urls)
+    credentials = userinfo_of(iocs.urls)
+
+    def each(values: list[str]) -> list[str]:
+        return list(dict.fromkeys(scrub_text(v) for v in values))
+
+    update: dict = {
+        "filename": scrub_text(result.filename) if result.filename else result.filename,
+        "iocs": iocs.model_copy(update={
+            "urls": each(iocs.urls),
+            "emails": each(iocs.emails),
+            "domains": [d for d in iocs.domains if d.lower() not in credentials],
+            "hashes": [h for h in iocs.hashes if h.lower() not in secret],
+        }),
+        "strings": [s.model_copy(update={"value": scrub_text(s.value)}) for s in result.strings],
+        "ioc_reputation": [
+            r.model_copy(update={"value": scrub_text(r.value)}) for r in result.ioc_reputation
+        ],
+        "cti_hits": [c.model_copy(update={"value": scrub_text(c.value)}) for c in result.cti_hits],
+    }
+    if ole is not None:
+        update["ole"] = ole.model_copy(update={
+            "external_loading": each(ole.external_loading),
+            "external_relationships": each(ole.external_relationships),
+            "suspicious_patterns": each(ole.suspicious_patterns),
+        })
+    return result.model_copy(update=update)

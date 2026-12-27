@@ -44,6 +44,7 @@ from verdict_api import telemetry
 from verdict_api.analyzers import decode_blob as decode_mod
 from verdict_api.analyzers import pdfid as pdfid_mod
 from verdict_api.analyzers import strings as strings_mod
+from verdict_api.enrichment.redact import scrub_text
 from verdict_api.llm._prompt_safety import (
     NO_FEED_NOTICE,
     UNTRUSTED_TAG_CONTRACT,
@@ -384,7 +385,7 @@ async def dispatch_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> st
 
     if not isinstance(raw, str):
         raw = str(raw)
-    wrapped = wrap_untrusted(raw[:_MAX_TOOL_OUTPUT_CHARS])
+    wrapped = wrap_untrusted(scrub_text(raw)[:_MAX_TOOL_OUTPUT_CHARS])
     ctx._cache[key] = wrapped
     return wrapped
 

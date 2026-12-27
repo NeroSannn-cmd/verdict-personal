@@ -92,6 +92,8 @@ _RE_AT = re.compile(r"@(?=[A-Za-z0-9][A-Za-z0-9-]{0,62}\.[A-Za-z0-9])")
 _RE_EMAIL_LOCAL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@")
 _RE_EMAIL_DOMAIN = re.compile(_RE_EMAIL.pattern.split("@", 1)[1])
 
+_RE_USERINFO = re.compile(r"(?<=://)[^/?#\s\"'<>]{0,512}@")
+
 # Private / loopback / link-local: dropped at IP extraction time.
 _PRIVATE_IPV4_PREFIXES = ("0.", "127.", "10.", "192.168.")
 _PRIVATE_IPV4_172 = tuple(f"172.{i}." for i in range(16, 32))
@@ -453,7 +455,9 @@ def _bundle_from_blob(blob: str, warnings: list[str] | None = None) -> IocBundle
         domains = []
 
     try:
-        emails = capped("emails", {e.lower() for e in _find_emails(blob)}, _CAP_EMAIL)
+        # "//user:password@host" is a URL's userinfo, not somebody's address.
+        searched = _RE_USERINFO.sub("", blob)
+        emails = capped("emails", {e.lower() for e in _find_emails(searched)}, _CAP_EMAIL)
     except Exception as e:  # noqa: BLE001
         logger.debug("ioc_extract.email: %s", e.__class__.__name__)
         emails = []

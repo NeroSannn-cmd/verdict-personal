@@ -15,7 +15,8 @@ from .test_detections_build import _result
 
 _ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 _STAR = "http://*/*"
-_QUERY = "http://c2.example.com/a?x=1"
+# A query is never put in a rule, so ";" stands for the punctuation that stays.
+_QUERY = "http://c2.example.com/a;x=1"
 _BACKSLASH = "http://c2.example.com/a\\*b"
 _PLAIN = "http://c2.example.com/plain"
 
@@ -40,7 +41,7 @@ def _sigma_literal(value: str) -> str:
     return "".join(out)
 
 
-@pytest.mark.parametrize("url", [_STAR, _QUERY, _BACKSLASH, _PLAIN, "http://a.example.com/??"])
+@pytest.mark.parametrize("url", [_STAR, _QUERY, _BACKSLASH, _PLAIN, "http://a.example.com/**"])
 def test_sigma_matches_the_indicator_as_written(url: str) -> None:
     doc = yaml.safe_load(_rules([url])["sigma"].content)
     (value,) = doc["detection"]["selection_url"]["c-uri|contains"]

@@ -70,7 +70,7 @@ def test_a_cut_indicator_list_is_recorded(count, cut):
 async def test_a_cut_list_stops_a_clean_verdict(installed_client):  # noqa: F811
     installed_client([_CLEAN])
     result = _result(
-        iocs=IocBundle(urls=["http://example.com/" + "a" * 2000] * 7),
+        iocs=IocBundle(urls=[f"http://example.com/{i}" + "a" * 2000 for i in range(7)]),
         strings=[StringHit(value="words", offset=0)],
     )
     verdict = await chain_mod.run_analyze_chain(result)

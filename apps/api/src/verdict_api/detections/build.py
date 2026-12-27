@@ -36,6 +36,7 @@ from verdict_api.detections.reference_rules import (
     techniques_with_reference_rules,
 )
 from verdict_api.detections.validate import validate_sigma, validate_yara
+from verdict_api.enrichment.redact import REDACTED, secret_parts, strip_url, userinfo_of
 from verdict_api.schemas.analysis import AnalysisResult
 from verdict_api.schemas.detections import (
     DetectionPack,
@@ -740,13 +741,16 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
 
     # Gather + sanitise IOCs.
     iocs = result.iocs
-    urls = _clean_list(iocs.urls)
-    domains = _clean_list(iocs.domains)
+    # A rule is shared and deployed, so it carries no credential, token or email
+    # address: URLs lose userinfo, query and fragment.
+    secret = secret_parts(iocs.urls)
+    credentials = userinfo_of(iocs.urls)
+    urls = _clean_list([u for u in map(strip_url, iocs.urls) if not u.endswith(REDACTED)])
+    domains = _clean_list([d for d in iocs.domains if d.lower() not in credentials])
     ipv4 = _clean_list(iocs.ipv4)
     ipv6 = _clean_list(iocs.ipv6)
     ips = ipv4 + ipv6
-    emails = _clean_list(iocs.emails)
-    embedded_hashes = _clean_list(iocs.hashes)
+    embedded_hashes = _clean_list([h for h in iocs.hashes if h.lower() not in secret])
 
     hash_buckets = _bucket_hashes(result.sha256, embedded_hashes)
     hashes_all = [h for bucket in hash_buckets.values() for h in bucket]
@@ -757,13 +761,13 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
         "domains": len(domains),
         "ipv4": len(ipv4),
         "ipv6": len(ipv6),
-        "emails": len(emails),
+        "emails": 0,
         "embedded_hashes": len(embedded_hashes),
     }
 
     # YARA string section uses the high-signal text indicators (not raw hashes —
     # those go in the hash-module condition / SIEM hash fields).
-    yara_strings = urls + domains + ips + emails
+    yara_strings = urls + domains + ips
     sha8 = result.sha256[:8]
     rules: list[DetectionRule] = []
 
