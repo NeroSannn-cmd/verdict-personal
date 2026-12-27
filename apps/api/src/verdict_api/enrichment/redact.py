@@ -45,10 +45,19 @@ def strip_url(url: str) -> str:
     return match.group(1) + (kept or REDACTED)
 
 
+def strip_urls(text: str) -> str:
+    """``text`` with every URL in it stripped."""
+    return _URL.sub(lambda m: m.group(1) + (_url_parts(m.group(2))[1] or REDACTED), text)
+
+
+def mask_emails(text: str) -> str:
+    """``text`` without the local part of any email address."""
+    return _EMAIL.sub(r"***@\1", text)
+
+
 def scrub_text(text: str) -> str:
     """Strip every URL in ``text``, then mask the local part of email addresses."""
-    text = _URL.sub(lambda m: m.group(1) + (_url_parts(m.group(2))[1] or REDACTED), text)
-    return _EMAIL.sub(r"***@\1", text)
+    return mask_emails(strip_urls(text))
 
 
 def userinfo_of(urls: list[str]) -> str:

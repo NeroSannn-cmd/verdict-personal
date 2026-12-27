@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -37,7 +38,7 @@ from verdict_api.analyzers.coverage import TEXT_BUDGET, unread_errors
 from verdict_api.config import settings
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_extract import classify_ioc_contexts
-from verdict_api.enrichment.redact import redacted_view, scrub_text
+from verdict_api.enrichment.redact import mask_emails, redacted_view, strip_urls
 from verdict_api.llm._prompt_safety import (
     NO_FEED_NOTICE,
     UNTRUSTED_TAG_CONTRACT,
@@ -1285,6 +1286,10 @@ _MAX_PROMPT_IOCS = 64  # of each type
 _MAX_PROMPT_IOC_CHARS = 12_000  # all types together
 _MAX_PROMPT_IMPORTS = 100
 _TEXT_HEAD = TEXT_BUDGET * 2 // 3
+# Read beyond a cut, so that an address is masked before it is cut.
+_CUT_MARGIN = 4096
+_TOKEN_END_RE = re.compile(r"[\s\"'<>]")
+_MASKED = "parts of addresses in the text were masked before the model saw it"
 
 
 def _sample_text(result: AnalysisResult, data: bytes | None) -> str | None:
@@ -1292,17 +1297,38 @@ def _sample_text(result: AnalysisResult, data: bytes | None) -> str | None:
     if data is None or result.file_type.detected not in ("text", "script"):
         return None
     encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    return scrub_text(data.decode(encoding, errors="replace"))
+    return data.decode(encoding, errors="replace")
+
+
+def _masked_text(text: str, omitted: list[str]) -> str:
+    """The text without URL credentials, queries or email local parts. What a
+    URL loses can be anything, so that is recorded as not sent. A local part
+    holds no space or punctuation that could make it an instruction."""
+    stripped = strip_urls(text)
+    if stripped != text and _MASKED not in omitted:
+        omitted.append(_MASKED)
+    return mask_emails(stripped)
 
 
 def _cut_text(text: str, omitted: list[str]) -> str:
-    """The text, or its start and end when it is over the budget."""
+    """The text made fit to send: masked, and only its start and end when it is
+    over the budget. It is cut first, so a large file costs no more to mask."""
     if len(text) <= TEXT_BUDGET:
-        return text
+        return _masked_text(text, omitted)
     omitted.append("part of the text was not sent to the model")
-    tail = TEXT_BUDGET - _TEXT_HEAD
-    return f"{text[:_TEXT_HEAD]}\n[... {len(text) - TEXT_BUDGET} characters left out ...]\n" \
-        f"{text[-tail:]}"
+    tail_length = TEXT_BUDGET - _TEXT_HEAD
+    head = text[: _TEXT_HEAD + _CUT_MARGIN]
+    tail = text[-(tail_length + _CUT_MARGIN) :]
+    # A slice can start or end inside an address; leave that piece out.
+    ends = [m.start() for m in _TOKEN_END_RE.finditer(head)]
+    head = head[: ends[-1]] if ends else ""
+    first = _TOKEN_END_RE.search(tail)
+    tail = tail[first.start() :] if first else ""
+    return (
+        f"{_masked_text(head, omitted)[:_TEXT_HEAD]}\n"
+        f"[... {len(text) - TEXT_BUDGET} characters left out ...]\n"
+        f"{_masked_text(tail, omitted)[-tail_length:]}"
+    )
 
 
 def _ioc_lines(iocs: IocBundle, contexts: dict[str, str], omitted: list[str]) -> str:
@@ -1770,7 +1796,9 @@ async def run_analyze_chain(
         return None
 
     # Skip-3: extractors found nothing. Don't burn tokens classifying air.
-    if _extraction_is_empty(result):
+    # A text in another alphabet has no ASCII strings, and is sent itself.
+    content = _sample_text(result, sample_bytes)
+    if _extraction_is_empty(result) and not (content or "").strip():
         return _floored_without_model(result, LlmVerdict(
             label="unknown",
             confidence=0.0,
@@ -1790,11 +1818,12 @@ async def run_analyze_chain(
 
     # --- Step 1: triage ---------------------------------------------------- #
     omitted: list[str] = []
-    triage_prompt = _build_triage_prompt(result, _sample_text(result, sample_bytes), omitted)
+    triage_prompt = _build_triage_prompt(result, content, omitted)
     if omitted:
         # Written to the caller's report: what the model never saw was not checked.
         result.coverage = result.coverage.model_copy(update={
             "complete": False,
+            "checked": [c for c in result.coverage.checked if c != "the whole text"],
             "not_checked": [*omitted, *result.coverage.not_checked],
         })
     t0 = time.monotonic()

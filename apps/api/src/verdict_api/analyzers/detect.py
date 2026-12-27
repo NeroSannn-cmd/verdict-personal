@@ -29,6 +29,7 @@ cannot be settled, a note is added to ``warnings``.
 
 from __future__ import annotations
 
+import codecs
 import re
 
 from verdict_api.schemas.analysis import FileType
@@ -288,10 +289,26 @@ def _classify(data: bytes, warnings: list[str]) -> FileType:
     # ---------------------------------------------------------------- #
     # Plain text — printable-ASCII ratio in the head
     # ---------------------------------------------------------------- #
-    if _is_mostly_printable(head):
+    if _is_mostly_printable(head) or _is_unicode_text(head, whole=len(data) <= len(head)):
         return FileType(detected="text", magic_hex=magic_hex, confidence="likely")
 
     return FileType(detected="unknown", magic_hex=magic_hex, confidence="fallback")
+
+
+# Controls that no text holds; tab, line ends and form feed are not among them.
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]")
+
+
+def _is_unicode_text(head: bytes, *, whole: bool) -> bool:
+    """True if ``head`` is UTF-8, or UTF-16 with its mark, without stray control
+    characters: text in an alphabet the ASCII count does not know."""
+    encoding = "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    try:
+        # A head cut from a longer file may end inside a character.
+        text = codecs.getincrementaldecoder(encoding)().decode(head, final=whole)
+    except UnicodeDecodeError:
+        return False
+    return bool(text) and not _CONTROL_RE.search(text)
 
 
 def _is_mostly_printable(data: bytes, threshold: float = 0.9) -> bool:

@@ -472,3 +472,18 @@ def test_the_part_name_alone_is_not_noted():
     warnings: list[str] = []
     detect(b"%PDF-1.7\n[Content_Types].xml\n%%EOF\n", warnings)
     assert warnings == []
+
+
+@pytest.mark.parametrize("data", [
+    b"\xff\xfe" + "κήπος".encode("utf-16-le"),
+    "é".encode() * 5000,
+], ids=["utf-16", "cut-head"])
+def test_unicode_text_is_text(data):
+    assert detect(data).detected == "text"
+
+
+@pytest.mark.parametrize("data", [
+    "κήπος".encode() + b"\x00", b"\xc3\x28" * 50, "é".encode()[:1],
+], ids=["control", "bad-utf-8", "cut-character"])
+def test_bytes_that_are_not_unicode_text_are_not(data):
+    assert detect(data).detected == "unknown"

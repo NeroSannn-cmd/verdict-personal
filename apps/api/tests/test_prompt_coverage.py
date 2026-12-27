@@ -82,3 +82,49 @@ def test_the_report_prompt_does_not_ask_for_json():
     prompt = chain_mod._build_report_prompt(_result(), "s", None)
     assert "STRICT JSON" not in prompt
     assert "sha256=" in prompt
+
+
+@pytest.mark.parametrize("data", [
+    b"https://example.com/#;Add-MpPreference(-ExclusionPath:C:\\)\n",
+    b"x://run;calc.exe;whoami@example.com\n",
+    b"see http://example.com/page?id=1 today\n",
+], ids=["fragment", "userinfo", "query"])
+def test_text_masked_out_of_an_address_is_recorded(installed_client, data):  # noqa: F811
+    report, _prompt = _scan(installed_client, data, "a.txt")
+    assert any("masked" in n for n in report["coverage"]["not_checked"])
+    assert "the whole text" not in report["coverage"]["checked"]
+    assert report["verdict"]["label"] != "clean"
+
+
+@pytest.mark.parametrize("data", [
+    b"see http://example.com/page today\n",
+    b"write to someone@example.com today\n",
+], ids=["plain-url", "email"])
+def test_a_text_with_nothing_of_substance_masked_stays_clean(installed_client, data):  # noqa: F811
+    report, _prompt = _scan(installed_client, data, "a.txt")
+    assert report["verdict"]["label"] == "clean", report["coverage"]
+
+
+@pytest.mark.parametrize("secret_at", [
+    chain_mod._TEXT_HEAD - 20, TEXT_BUDGET * 2 - (TEXT_BUDGET - chain_mod._TEXT_HEAD) - 20,
+], ids=["head-edge", "tail-edge"])
+def test_a_cut_through_an_address_sends_no_part_of_its_secret(secret_at):
+    link = "http://user:zz9canarypass@example.com/x?k=zz9canarytoken "
+    filler = "word " * TEXT_BUDGET
+    text = (filler[:secret_at] + " " + link + filler)[: TEXT_BUDGET * 2]
+    omitted: list[str] = []
+    sent = chain_mod._cut_text(text, omitted)
+    assert "zz9" not in sent
+    assert len(sent) < TEXT_BUDGET + 100
+    assert omitted
+
+
+@pytest.mark.parametrize("data,name", [
+    ("Πρακτικά της συνάντησης για τον κήπο.\n".encode() * 40, "a.txt"),
+    ("会议记录。没有其他决定。\n".encode() * 400, "a.log"),
+], ids=["greek", "longer-than-the-head"])
+def test_text_in_another_alphabet_is_read_whole(installed_client, data, name):  # noqa: F811
+    report, prompt = _scan(installed_client, data, name)
+    assert report["file_type"]["detected"] == "text"
+    assert data.decode()[:12] in prompt
+    assert report["verdict"]["label"] == "clean", report["coverage"]
