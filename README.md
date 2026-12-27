@@ -102,5 +102,6 @@ tried.
 
 ## Licences
 
-Bundled detection rules, fonts and reference data belong to their authors. See
+The project's own code is under the [MIT License](LICENSE). Bundled detection rules, fonts and
+reference data belong to their authors and keep their own terms. See
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

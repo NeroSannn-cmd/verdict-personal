@@ -58,3 +58,4 @@ Upgraded vulnerable packages before the first commit, to the lowest versions tha
 advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
 Why: a smaller change to verify, and very new releases carry more supply-chain risk.
 | 2026-12-27 | Do not ship Microsoft's root list; each user fetches the pinned copy. Removed from git history too | Keep it in the repo | Its source grants no right to redistribute it. Cost: a fresh clone trusts no signer until the script is run |
+| 2026-12-27 | License the project's own code under MIT, held under the owner's GitHub handle | No licence | Without one, readers may not reuse the code. Third-party items keep their own terms |

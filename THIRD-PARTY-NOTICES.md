@@ -1,6 +1,7 @@
 # Third-party notices
 
-This repository includes work by others. Each item stays under its own terms.
+This repository includes work by others. Each item stays under its own terms, not under the
+project's [MIT License](LICENSE).
 The full licence texts are in [`third_party_licenses/`](third_party_licenses/).
 
 ## Detection rules
