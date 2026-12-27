@@ -870,11 +870,9 @@ def test_triage_prompt_renders_context_tags_for_deck_false_positive():
     })
 
     prompt = chain_mod._build_triage_prompt(result)
-    # IOCs all carry the contact tag
-    assert "contact@example.org[contact]" in prompt
-    assert "team@example.com[contact]" in prompt
-    assert "example.org[contact]" in prompt
-    assert "example.com[contact]" in prompt
+    # No tag lowers an indicator's weight
+    assert "team@example.com[neutral]" in prompt
+    assert "[contact]" not in prompt
     # PDF keywords land in low/medium, NOT high
     assert "keywords_high_weight=[]" in prompt
     assert "/AA" in prompt and "/OpenAction" in prompt
