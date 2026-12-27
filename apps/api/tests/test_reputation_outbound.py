@@ -10,12 +10,13 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from verdict_api.enrichment import reputation
 from verdict_api.enrichment.ioc_extract import _bundle_from_blob
 from verdict_api.enrichment.outbound import outbound_value
 from verdict_api.main import app
-from verdict_api.schemas.analysis import IocBundle
+from verdict_api.schemas.analysis import IocBundle, IocReputation
 
 from .test_reputation import _install, _Resp
 
@@ -350,3 +351,52 @@ def test_a_password_read_as_port_and_path_is_not_sent(url: str):
 ])
 def test_an_at_sign_elsewhere_does_not_stop_a_url(url: str, sent: str):
     assert outbound_value("url", url) == sent
+
+
+# -- a long URL keeps its hit and leaves the report readable ------------------ #
+
+
+def _urlhaus_hit(monkeypatch) -> None:
+    def _handler(method, url, kw):
+        if "urlhaus" in url and "url" in (kw.get("data") or {}):
+            return _Resp(body={"query_status": "ok", "threat": "malware_download"})
+        return _Resp(body={"query_status": "no_result"})
+
+    _install(monkeypatch, _handler)
+
+
+def _long_url(length: int) -> str:
+    return "http://example.com/".ljust(length, "a")
+
+
+@pytest.mark.parametrize("length", [100, 512, 513, 2048])
+def test_a_long_url_keeps_its_hit_in_a_report_that_reads_back(monkeypatch, length):
+    _urlhaus_hit(monkeypatch)
+    url = _long_url(length)
+    with TestClient(app) as client:
+        body = client.post("/v1/analyze", files={"file": ("a.txt", url.encode())}).json()
+        stored = client.get(f"/v1/reports/{body['analysis_id']}")
+    assert stored.status_code == 200
+    report = stored.json()
+    assert url in report["reputation_checked"]
+    assert url in [r["value"] for r in report["ioc_reputation"]]
+
+
+@pytest.mark.parametrize("extra", [513, 2048])
+async def test_a_long_sent_form_does_not_lose_its_hit(monkeypatch, extra):
+    _urlhaus_hit(monkeypatch)
+    url = _long_url(extra) + "?q=1"  # sent without the query, still long
+    found = await reputation.enrich_reputation(IocBundle(urls=[url]))
+    assert [r.value for r in found] == [url]
+
+
+@pytest.mark.parametrize("length,ok", [(4096, True), (4097, False)], ids=["at", "over"])
+def test_the_indicator_length_is_still_bounded(length, ok):
+    make = lambda: IocReputation(  # noqa: E731
+        value="a" * length, ioc_type="url", source="urlhaus", found=True
+    )
+    if ok:
+        assert make().value
+    else:
+        with pytest.raises(ValidationError):
+            make()

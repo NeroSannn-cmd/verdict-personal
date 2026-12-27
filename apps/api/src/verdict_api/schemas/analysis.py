@@ -45,6 +45,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
+# The longest indicator a reputation entry holds. Extraction cuts values at 2048
+# characters; the form sent to a service can be a little longer (an encoded host).
+_MAX_INDICATOR_LEN = 4096
+
 # --------------------------------------------------------------------------- #
 # Primitive blocks
 # --------------------------------------------------------------------------- #
@@ -311,7 +315,7 @@ class IocReputation(BaseModel):
     evidence of safety.
     """
 
-    value: str = Field(..., max_length=512)          # the IOC value looked up
+    value: str = Field(..., max_length=_MAX_INDICATOR_LEN)  # the IOC value looked up
     ioc_type: str = Field(..., max_length=16)         # ipv4|ipv6|domain|url|hash
     source: Literal["abuseipdb", "otx", "threatfox", "urlhaus"]
     found: bool                                       # True = feed had a record
@@ -370,7 +374,7 @@ class RelatedIndicator(BaseModel):
     only — never changes a verdict and never gates anything.
     """
 
-    value: str = Field(..., max_length=512)
+    value: str = Field(..., max_length=_MAX_INDICATOR_LEN)
     indicator_type: str = Field(..., max_length=16)   # ipv4|ipv6|domain|url|hash
     # Where it came from: a curated CTI feed match or a community reputation hit.
     origin: Literal["cti", "reputation"]
@@ -547,8 +551,8 @@ class AnalysisResult(BaseModel):
         Values are already capped upstream (the candidate selector returns at
         most ``_MAX_IOCS`` entries, each an IOC value the extraction regexes
         already length-bound). This makes the field self-defending anyway —
-        same posture as ``IocReputation.value``'s 512-cap — so no future caller
+        same posture as ``IocReputation.value``'s cap — so no future caller
         that populates it from a different source can smuggle an oversized or
         unbounded list into a serialised envelope.
         """
-        return [s[:512] for s in v[:64]]
+        return [s[:_MAX_INDICATOR_LEN] for s in v[:64]]
