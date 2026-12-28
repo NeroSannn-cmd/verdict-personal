@@ -1,0 +1,32 @@
+{
+  "rule": "sigma/t1136_001_net_user_add.yml",
+  "technique": "T1136.001",
+  "predicted_on": "2026-12-28",
+  "selection_prediction": "Verdict exports the SigmaHQ rule 'New User Created Via Net.EXE' for sample-new-account.ps1.txt",
+  "tests": [
+    {
+      "id": "hit",
+      "command": "net user /add verdict_pilot",
+      "creates": "verdict_pilot",
+      "source": "Atomic Red Team 6657864e-0323-4206-9344-ac9cd7265a4f, without the password argument",
+      "predicted": "match",
+      "why": "net.exe with 'user' and 'add'. net.exe starts net1.exe with the same arguments, so two events should match for one action."
+    },
+    {
+      "id": "miss",
+      "command": "powershell.exe -NoProfile -Command \"New-LocalUser -Name verdict_pilot2 -NoPassword\"",
+      "creates": "verdict_pilot2",
+      "source": "Atomic Red Team test 'Create a new user in PowerShell', run in its own process",
+      "predicted": "no match",
+      "why": "Same outcome, but no net.exe. A real gap in the rule, not a lab fault."
+    },
+    {
+      "id": "harmless",
+      "command": "net user",
+      "creates": null,
+      "source": "Ordinary admin command that lists accounts",
+      "predicted": "no match",
+      "why": "Right program, but no 'add'."
+    }
+  ]
+}

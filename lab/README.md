@@ -41,3 +41,9 @@ Run on the host in an administrator PowerShell, from the repository root.
 ## Convert an exported rule
 
     uv run --project lab/tooling --locked sigma convert -t splunk -p sysmon -p splunk_windows <rule.yml>
+
+## Pilot
+
+`pilot/tests.json` holds the predictions, committed before the first run. `pilot/Invoke-Pilot.ps1`
+runs the tests in the VM and saves the Sysmon events that belong to each one. A test counts only if
+Sysmon logged it and the action worked. Hits are counted per action, not per event.
