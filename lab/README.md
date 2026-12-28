@@ -4,7 +4,9 @@ An isolated Windows VM that measures two things: whether Verdict picks the right
 a file, and whether that rule fires on the behaviour. The rules are SigmaHQ's, not Verdict's.
 Nothing here is part of the app, and the app has no SIEM connector.
 
-**Status: pilot and re-run done (`pilot/RESULTS.md`, `rerun/RESULTS.md`). Measured run prepared, not run yet.**
+**Status: measured run done. Verdict's picks detected 30 of 44 valid attack tests and raised 3 false
+alarms in 20 harmless commands. Read `measured/RESULTS.md` for what that does and does not show.
+Earlier runs: `pilot/RESULTS.md`, `rerun/RESULTS.md`.**
 
 ## Isolation
 
@@ -53,7 +55,7 @@ through. `measured/tests.json` holds the picks and predictions, committed before
 4. `python lab/measured/score.py <results folder>`
 
 A test counts as detected only if a rule that Verdict offered fired on a process or script which that
-test started. Tests with a missing program or missing events are listed and left out of the rate.
+test started. The lab's own launch of the file is ignored. Tests with a missing program or missing events are listed and left out of the rate.
 Checks that need no VM: `pytest lab/measured`, `python lab/guest/fake_splunk.py`.
 
 ## Convert an exported rule

@@ -3,6 +3,7 @@
     python lab/measured/score.py <results folder> [--run <run.json>]
 
 An alert counts for a test only if its event id belongs to a process or script the test started.
+The lab's own launch of each file is ignored: its -ExecutionPolicy Bypass sets off a rule.
 A test is left out of the rate and listed if a program was missing or its events were not logged.
 """
 
@@ -31,10 +32,18 @@ def score_test(plan: dict, ran: dict, rows: list[dict], held: set[str]) -> dict:
     """``plan`` is the test as sent, ``ran`` what the VM reported for it."""
     processes = {p["ProcessGuid"].lower() for p in ran["processes"]}
     ids = processes | {b.lower() for b in ran["script_blocks"]}
-    fired = {
-        r["rule"] for r in rows
-        if (r.get("ProcessGuid") or r.get("ScriptBlockId") or "").lower() in ids
+    launch = {
+        p["ProcessGuid"].lower() for p in ran["processes"]
+        if p["ParentProcessGuid"].lower() not in processes
     }
+
+    def fired_on(events: set[str]) -> set[str]:
+        return {
+            r["rule"] for r in rows
+            if (r.get("ProcessGuid") or r.get("ScriptBlockId") or "").lower() in events
+        }
+
+    fired = fired_on(ids - launch)
     problem = None
     if not processes:
         problem = "its start was not logged"
@@ -49,6 +58,7 @@ def score_test(plan: dict, ran: dict, rows: list[dict], held: set[str]) -> dict:
         "alert": bool(fired & set(plan["offered"])),
         "fired": sorted(fired),
         "other": sorted(fired - set(plan["offered"])),
+        "launch_only": sorted(fired_on(launch) - fired),
     }
 
 
@@ -118,6 +128,9 @@ def main() -> int:
             print(f"- {s['group']} {s['name']}: predicted {s['predicted']}; "
                   f"fired {[titles[i] for i in s['fired']]}; "
                   f"{s['problem'] or s['why'] or 'no note'}")
+    launched = [s for s in scored if s["launch_only"]]
+    print(f"\n## Alerts on the lab's own launch, ignored: {len(launched)} tests, "
+          f"rules {sorted({titles[i] for s in launched for i in s['launch_only']})}")
     print(f"\n## Alerts not tied to a test: {len(loose)}")
     for item in sorted(set(loose)):
         print("-", *item)

@@ -1,6 +1,6 @@
 # Known limits
 
-The open flaws, as of 2026-12-27. What the verdict labels claim is in [`SECURITY.md`](SECURITY.md).
+The open flaws, as of 2026-12-28. What the verdict labels claim is in [`SECURITY.md`](SECURITY.md).
 
 ## Verdicts and coverage
 
@@ -42,6 +42,10 @@ The open flaws, as of 2026-12-27. What the verdict labels claim is in [`SECURITY
   pieces or spread over lines are missed, and a command that is only quoted or commented out counts.
   Rules that need the parent process, the user or a regular expression are not tried. The rule library
   covers Windows process and PowerShell events only.
+- Some offered rules cannot fire: `del` and `copy` in a batch file and cmdlets such as `Copy-Item` start
+  no process, but process rules are still offered for them. A renamed system program is not recognised.
+- In the lab, offered rules fired on 30 of 44 attack tests and on 3 of 20 harmless commands
+  ([`lab/measured/RESULTS.md`](lab/measured/RESULTS.md)). Expect less on real attacks.
 - A matched rule is not proof of harm: 44 of 222 scripts that ship with Windows met at least one rule.
   Matches never change the verdict.
 - Matching stops after 3 seconds, 40 rules, 200 candidate lines per rule or the first 2 million
