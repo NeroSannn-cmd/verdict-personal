@@ -939,14 +939,21 @@ def build_detection_pack(result: AnalysisResult) -> DetectionPack:
     # LLM never authors the logic — it can only ever be a rule a human pinned.
     techniques = _behavioral_signals(result)
     observed_techniques: list[ObservedTechnique] = []
+    behavioral = behavioral_reference_rules(
+        frozenset(techniques), sha8=sha8, matched=result.matched_rules
+    )
+    rules.extend(behavioral)
     if techniques:
-        rules.extend(behavioral_reference_rules(frozenset(techniques), sha8=sha8))
         # Surface EVERY observed technique — including those with no vendored
         # reference rule — so the behavioural section can always render with an
         # honest "no community rule yet" indicator instead of the technique
         # silently vanishing. A marker scan match is a real finding even when we
         # can't yet hand the analyst a deployable rule for it.
-        covered = techniques_with_reference_rules(frozenset(techniques))
+        covered = (
+            techniques_with_reference_rules(frozenset(techniques))
+            if result.matched_rules is None
+            else {t for r in behavioral for t in r.techniques}
+        )
         for attack_id in sorted(techniques):
             meta = techniques[attack_id]
             name = meta.get("name")

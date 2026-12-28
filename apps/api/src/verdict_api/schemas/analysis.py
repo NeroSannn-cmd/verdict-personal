@@ -502,6 +502,10 @@ class AnalysisResult(BaseModel):
     # Behaviour-catalogue literals found anywhere in the file (never the file's
     # own bytes); the detection pack reads them.
     behavior_markers: list[str] = Field(default_factory=list)
+    # Ids of the published Sigma rules that something in the file would trigger.
+    # They pick rules for the detection pack and never affect the verdict. None
+    # if the rules were not tried, as in a report stored before this existed.
+    matched_rules: list[str] | None = None
     # Per-IOC "what it is / what it's used for" descriptors, keyed by the
     # lowercased IOC value. Deterministic, advisory/presentational only — built
     # by ``enrichment.ioc_describe.describe_iocs`` from OS-artifact + CTI + type

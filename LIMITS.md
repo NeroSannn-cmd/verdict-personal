@@ -38,6 +38,16 @@ The open flaws, as of 2026-12-27. What the verdict labels claim is in [`SECURITY
 - Indicator lists are capped (32 Office link targets, 64 addresses of each kind in a prompt), so
   decoys that sort first can push a real one out of the model's view and the rules. The report says
   the list was cut.
+- A Sigma rule is matched against text, not a running program. Commands that are encoded, built from
+  pieces or spread over lines are missed, and a command that is only quoted or commented out counts.
+  Rules that need the parent process, the user or a regular expression are not tried. The rule library
+  covers Windows process and PowerShell events only.
+- A matched rule is not proof of harm: 44 of 222 scripts that ship with Windows met at least one rule.
+  Matches never change the verdict.
+- Matching stops after 3 seconds, 40 rules, 200 candidate lines per rule or the first 2 million
+  characters. The report does not say so.
+- Splunk and Sentinel rules, and YARA rules for a technique, are still chosen by technique alone. Their
+  text says "not confirmed against this file".
 - The macro limits patch private functions of oletools 0.60.2 and olefile 0.47. Rerun
   `tests/test_ole_limits.py`, `test_ole_tables.py` and `test_zip_limits.py` on any upgrade.
 - The parser process is not a sandbox. On macOS the memory cap is not enforced.

@@ -116,6 +116,8 @@ export interface AnalysisResult {
   pdf?: PdfInfo | null;
   /** Catalogue strings found anywhere in the file. */
   behavior_markers?: string[];
+  /** Ids of published Sigma rules that something in the file would trigger. */
+  matched_rules?: string[] | null;
   ioc_descriptors?: Record<string, string>;
   ioc_reputation?: IocReputation[];
   reputation_checked?: string[];

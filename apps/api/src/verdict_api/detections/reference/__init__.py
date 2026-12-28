@@ -74,6 +74,7 @@ class ReferenceEntry:
     url: str | None         # canonical (human) source URL — attribution
     license: str            # SPDX id in ALLOWED_LICENSES
     content: str            # the rule text, verbatim
+    upstream_id: str = ""   # the rule's own id, where the source has one
 
 
 def _load_raw() -> list[dict[str, object]]:
@@ -175,6 +176,7 @@ def load_references() -> tuple[ReferenceEntry, ...]:
                 url=(str(raw["url"]) if raw.get("url") else None),
                 license=lic,
                 content=content,
+                upstream_id=str(raw.get("upstream_id", "")),
             )
         )
     return tuple(out)

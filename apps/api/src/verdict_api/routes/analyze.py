@@ -33,6 +33,7 @@ from verdict_api.analyzers import pe as pe_mod
 from verdict_api.analyzers import strings as strings_mod
 from verdict_api.analyzers import yara_scan
 from verdict_api.detections.build import behavior_markers
+from verdict_api.detections.rule_match import match_rules
 from verdict_api.enrichment import known_good
 from verdict_api.enrichment.ioc_describe import describe_iocs
 from verdict_api.enrichment.ioc_extract import (
@@ -366,6 +367,12 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
             checked=["exact match with a known operating-system file"],
         )
 
+    try:
+        matched_rules = match_rules(text, safe_name)
+    except Exception as e:  # noqa: BLE001 - advisory, must never 500 a scan
+        logger.warning("analyze: match_rules raised: %s", e.__class__.__name__)
+        matched_rules = None
+
     return {
         "coverage": coverage,
         "file_type": file_type,
@@ -383,6 +390,7 @@ def _static_analysis(data: bytes, sha: str, safe_name: str | None) -> dict:
         "trust_reason": trust_reason,
         "lolbas_hits": lolbas_hits,
         "behavior_markers": behavior_markers(text),
+        "matched_rules": matched_rules,
     }
 
 
@@ -399,7 +407,7 @@ def _unfinished_analysis(data: bytes, reason: str) -> dict:
         "file_md5": hashlib.md5(data).hexdigest(),  # noqa: S324 - identity digest only
         "file_sha1": hashlib.sha1(data).hexdigest(),  # noqa: S324 - identity digest only
         "ioc_descriptors": {}, "trusted_os_binary": False, "trust_reason": None,
-        "lolbas_hits": [], "behavior_markers": [],
+        "lolbas_hits": [], "behavior_markers": [], "matched_rules": None,
     }
 
 
@@ -499,6 +507,7 @@ async def analyze(
         related_indicators=related_indicators,
         lolbas_hits=static["lolbas_hits"],
         behavior_markers=static["behavior_markers"],
+        matched_rules=static["matched_rules"],
         trusted_os_binary=static["trusted_os_binary"],
         trust_reason=static["trust_reason"],
         verdict=None,  # filled by #19 chain below (skipped if trusted_os_binary)

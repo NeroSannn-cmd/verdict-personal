@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 
 from verdict_api.detections.reference import ReferenceEntry, references_for
+from verdict_api.detections.rule_match import load_library, rule_text
 from verdict_api.detections.validate import validate_sigma, validate_yara
 from verdict_api.schemas.detections import DetectionRule, RuleReference
 
@@ -318,98 +319,121 @@ def techniques_with_reference_rules(
     return frozenset(e.technique.upper() for e in references_for(technique_ids))
 
 
+def confirmed_rules(matched: list[str], *, sha8: str, seen: set[str]) -> list[DetectionRule]:
+    """The library rules that the file's own contents would trigger, verbatim."""
+    out: list[DetectionRule] = []
+    library = load_library()
+    for rule_id in matched:
+        rule = library.get(rule_id)
+        content = rule_text(rule) if rule else None
+        if rule is None or content is None or not validate_sigma(content):
+            continue
+        entry = ReferenceEntry(
+            technique=rule.techniques[0], technique_name="", format="sigma",
+            confidence="high" if rule.level in ("critical", "high") else "hunt",
+            source="SigmaHQ", title=rule.title, author=rule.author, url=rule.url,
+            license="DRL-1.1", content=content,
+        )
+        coverage = (
+            f"{', '.join(rule.techniques)} {rule.title} — SigmaHQ reference (DRL-1.1) — "
+            "matches something in this file"
+        )
+        out.extend(_emit(entry, sha8, seen, list(rule.techniques), coverage))
+    return out
+
+
 def behavioral_reference_rules(
     technique_ids: frozenset[str] | set[str],
     *,
     sha8: str,
     max_rules: int = _MAX_REFERENCE_RULES,
+    matched: list[str] | None = None,
 ) -> list[DetectionRule]:
-    """All vendored reference rules for ``technique_ids``, as DetectionRules.
+    """Confirmed rules first, then vendored references for ``technique_ids``.
 
-    Deterministic: pure corpus lookup (no LLM), validated per format, attributed
-    + confidence-tiered. For each Sigma reference we additionally try to derive
-    an Elastic KQL rule (fail-closed). Bounded by ``max_rules``.
+    A reference chosen by technique alone may be about another tool, so its
+    coverage line says it is unconfirmed. A Sigma one is left out if it was
+    tried on the file and did not match (``matched`` is None when none were
+    tried). Deterministic, attributed and bounded by ``max_rules``.
     """
-    out: list[DetectionRule] = []
-    seen_filenames: set[str] = set()
-
+    seen: set[str] = set()
+    out = confirmed_rules(matched or [], sha8=sha8, seen=seen)
+    tried = load_library() if matched is not None else {}
     for entry in references_for(technique_ids):
-        if len(out) >= max_rules:
-            break
-        meta = _FORMAT_META.get(entry.format)
-        if meta is None:
-            logger.error(
-                "detections.reference_rules: unknown format %r for %r — skipping",
-                entry.format, entry.title,
-            )
+        if entry.format == "sigma" and entry.upstream_id in tried:
             continue
-        fmt, validation, ext, label = meta
+        note = _coverage(entry) + " — same technique, not confirmed against this file"
+        out.extend(_emit(entry, sha8, seen, [entry.technique], note))
+    return out[:max_rules]
 
-        # Per-format validation gate — never offer a rule we couldn't verify.
-        if entry.format == "sigma":
-            if not validate_sigma(entry.content):
-                logger.error(
-                    "detections.reference_rules: vendored Sigma failed validation "
-                    "(%r) — skipping", entry.title,
-                )
-                continue
-        elif entry.format == "yara":
-            ok = validate_yara(entry.content)
-            if ok is not True:
-                # None = engine absent (can't validate -> don't offer);
-                # False = corrupt vendored rule. Either way, skip.
-                logger.info(
-                    "detections.reference_rules: YARA reference not offered (%r, "
-                    "validate=%s)", entry.title, ok,
-                )
-                continue
 
-        stem = _slug(entry)
-        filename = _unique_name(sha8, stem, entry.technique, ext, seen_filenames)
+def _emit(
+    entry: ReferenceEntry, sha8: str, seen: set[str], techniques: list[str], coverage: str
+) -> list[DetectionRule]:
+    """The rule itself and, for Sigma, the Elastic query if it translates exactly."""
+    meta = _FORMAT_META.get(entry.format)
+    if meta is None:
+        logger.error(
+            "detections.reference_rules: unknown format %r for %r — skipping",
+            entry.format, entry.title,
+        )
+        return []
+    fmt, validation, ext, label = meta
 
-        ref = _rule_reference(entry)
+    # Per-format validation gate — never offer a rule we couldn't verify.
+    if entry.format == "sigma" and not validate_sigma(entry.content):
+        logger.error(
+            "detections.reference_rules: vendored Sigma failed validation (%r) — skipping",
+            entry.title,
+        )
+        return []
+    if entry.format == "yara" and (ok := validate_yara(entry.content)) is not True:
+        # None = engine absent, False = corrupt vendored rule. Skip either way.
+        logger.info(
+            "detections.reference_rules: YARA reference not offered (%r, validate=%s)",
+            entry.title, ok,
+        )
+        return []
+
+    stem = _slug(entry)
+    ref = _rule_reference(entry)
+    out = [
+        DetectionRule(
+            format=fmt,  # type: ignore[arg-type]
+            kind="behavioral",
+            label=f"{label} ({entry.confidence})",
+            filename=_unique_name(sha8, stem, entry.technique, ext, seen),
+            content=_with_attribution(entry),
+            validation=validation,  # type: ignore[arg-type]
+            ioc_count=1,
+            coverage=coverage,
+            techniques=techniques,
+            schema_note=_note_for(entry),
+            confidence=entry.confidence,  # type: ignore[arg-type]
+            generation_method="reference",
+            references=[ref],
+        )
+    ]
+    kql = sigma_to_kql(entry.content) if entry.format == "sigma" else None
+    if kql:
         out.append(
             DetectionRule(
-                format=fmt,  # type: ignore[arg-type]
+                format="kql",
                 kind="behavioral",
-                label=f"{label} ({entry.confidence})",
-                filename=filename,
-                content=_with_attribution(entry),
-                validation=validation,  # type: ignore[arg-type]
+                label=f"Elastic KQL ({entry.confidence})",
+                filename=_unique_name(sha8, stem, entry.technique, ".kql", seen),
+                content=kql,
+                validation="constructed",
                 ioc_count=1,
-                coverage=_coverage(entry),
-                techniques=[entry.technique],
-                schema_note=_note_for(entry),
+                coverage=coverage + " — derived (Elastic KQL)",
+                techniques=techniques,
+                schema_note=(
+                    "Elastic KQL derived from the matched Sigma reference "
+                    "(we vendor no Elastic-licensed content). " + _note_for(entry)
+                ),
                 confidence=entry.confidence,  # type: ignore[arg-type]
-                generation_method="reference",
+                generation_method="reference-adapted",
                 references=[ref],
             )
         )
-
-        # Elastic-from-Sigma: derive a KQL rule from a Sigma reference, fail-closed.
-        if entry.format == "sigma" and len(out) < max_rules:
-            kql = sigma_to_kql(entry.content)
-            if kql:
-                kql_name = _unique_name(sha8, stem, entry.technique, ".kql", seen_filenames)
-                out.append(
-                    DetectionRule(
-                        format="kql",
-                        kind="behavioral",
-                        label=f"Elastic KQL ({entry.confidence})",
-                        filename=kql_name,
-                        content=kql,
-                        validation="constructed",
-                        ioc_count=1,
-                        coverage=_coverage(entry) + " — derived (Elastic KQL)",
-                        techniques=[entry.technique],
-                        schema_note=(
-                            "Elastic KQL derived from the matched Sigma reference "
-                            "(we vendor no Elastic-licensed content). " + _note_for(entry)
-                        ),
-                        confidence=entry.confidence,  # type: ignore[arg-type]
-                        generation_method="reference-adapted",
-                        references=[ref],
-                    )
-                )
-
     return out

@@ -178,6 +178,7 @@ async def analyze_sample(
         yara_hits=static["yara_hits"],
         coverage=static["coverage"],
         behavior_markers=static["behavior_markers"],
+        matched_rules=static["matched_rules"],
         ioc_descriptors=static["ioc_descriptors"],
         lolbas_hits=static["lolbas_hits"],
         trusted_os_binary=static["trusted_os_binary"],
