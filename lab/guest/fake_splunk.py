@@ -11,6 +11,8 @@ from urllib.parse import parse_qs
 
 
 class Handler(BaseHTTPRequestHandler):
+    asked = 0
+
     def do_POST(self) -> None:
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         query = form["search"][0]
@@ -22,7 +24,11 @@ class Handler(BaseHTTPRequestHandler):
             lines = [{"preview": False, "lastrow": True}]
         if query == "search bad":
             lines = [{"messages": [{"type": "FATAL", "text": "broken"}]}]
-        self.send_response(401 if query == "search deny" else 200)
+        refuse = query == "search deny" or user.startswith("wrong:")
+        if query == "search index=main | head 1":  # as if still starting
+            Handler.asked += 1
+            refuse = refuse or Handler.asked <= 2
+        self.send_response(401 if refuse else 200)
         self.end_headers()
         self.wfile.write("\n".join(json.dumps(x) for x in lines).encode())
 

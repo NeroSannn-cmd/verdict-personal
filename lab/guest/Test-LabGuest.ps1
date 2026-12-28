@@ -41,4 +41,7 @@ Show-Check 'search text arrives unchanged, with login and times' ($rows.Count -e
 Show-Check 'no rows is empty, not an error' (@(Search-Splunk 'none' $login 1 2 $Server).Count -eq 0)
 Show-Check 'a Splunk error stops the run' ((Get-Failure { Search-Splunk 'bad' $login 1 2 $Server }) -like '*Splunk: broken*')
 Show-Check 'a refused login says 401' ((Get-Failure { Search-Splunk 'deny' $login 1 2 $Server }) -like '*401*')
+Show-Check 'a login refused twice while Splunk starts is tried again' ((Get-Failure { Wait-SplunkAnswer $login $Server 1 }) -eq '')
+$wrong = New-Object pscredential 'wrong', $login.Password
+Show-Check 'a wrong password stops after three tries' ((Get-Failure { Wait-SplunkAnswer $wrong $Server 1 }) -like '*three times*')
 if ($script:failed) { exit 1 }

@@ -76,13 +76,22 @@ function Search-Splunk {
     }
 }
 
-# The service runs for some time before it answers. A wrong password fails at once.
-function Wait-SplunkAnswer([pscredential]$Credential) {
+# The service runs for some time before it answers, and may refuse a good login while it starts.
+# Three refusals are the limit, because Splunk locks an account after five.
+function Wait-SplunkAnswer {
+    param([pscredential]$Credential, [string]$Server = 'https://127.0.0.1:8089', [int]$Pause = 20)
     $limit = (Get-Date).AddMinutes(3)
+    $refused = 0
     while ($true) {
-        try { $null = Search-Splunk 'index=main | head 1' $Credential 0 1; return }
-        catch { if ((Get-Date) -gt $limit -or "$_" -match '401') { throw } }
-        Start-Sleep -Seconds 5
+        try { $null = Search-Splunk 'index=main | head 1' $Credential 0 1 $Server; return }
+        catch {
+            if ("$_" -match '401') {
+                $refused++
+                if ($refused -ge 3) { throw "Splunk refused the login of '$($Credential.UserName)' three times. Check the Splunk password." }
+            }
+            elseif ((Get-Date) -gt $limit) { throw }
+        }
+        Start-Sleep -Seconds $Pause
     }
 }
 
