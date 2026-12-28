@@ -32,7 +32,7 @@ try {
 
             $start = Get-Date
             $p = Start-Process cmd.exe -ArgumentList "/c $command" -PassThru -Wait
-            Start-Sleep -Seconds 3
+            Start-Sleep -Seconds 6  # 3 was too short once: Sysmon's event reached the log later
             $log = @{ LogName = 'Microsoft-Windows-Sysmon/Operational'; Id = 1; StartTime = $start.AddSeconds(-1) }
             $events = foreach ($e in @(Get-WinEvent -FilterHashtable $log -ErrorAction SilentlyContinue)) {
                 $d = @{}
@@ -51,8 +51,7 @@ try {
             [pscustomobject]@{ Start = $start; RootId = $p.Id; ExitCode = $p.ExitCode; Created = $created; Events = @($events) }
         }
         $tree = @(Get-ProcessTree -Events $run.Events -RootId $run.RootId)
-        # The first event is our own cmd.exe wrapper, so real telemetry needs more than that one.
-        $valid = $tree.Count -gt 1 -and $run.ExitCode -eq 0 -and $run.Created -ne $false
+        $valid = (Test-CommandLogged -Tree $tree) -and $run.ExitCode -eq 0 -and $run.Created -ne $false
         Write-Host ("{0,-12} valid={1} exit={2} account created={3} predicted={4}" -f $test.id, $valid, $run.ExitCode, $run.Created, ($test.predicted -join '; '))
         foreach ($e in $tree) { Write-Host "          $($e.ProcessGuid)  $($e.CommandLine)" }
         [pscustomobject]@{

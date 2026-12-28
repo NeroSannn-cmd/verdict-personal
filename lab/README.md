@@ -52,7 +52,8 @@ writes one Splunk search for all of them:
 
 Pass both files to `pilot/Invoke-Pilot.ps1` (`-TestFile`, `-SearchFile`). The search is put on the
 VM's desktop as `search.txt`. Rows named `(logged)` show that Splunk holds the event, so an
-empty result cannot pass for a quiet rule.
+empty result cannot pass for a quiet rule. Use a relative time range: in a real-time search Splunk
+ignores `append`, so only the first rule runs.
 
 ## Pilot
 
