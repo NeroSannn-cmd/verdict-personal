@@ -1,0 +1,121 @@
+{
+  "predicted_on": "2026-12-28",
+  "claim": "Each rule Verdict offers for a command fires when the command runs, and none of the other rules does.",
+  "tests": [
+    {
+      "id": "user-net",
+      "command": "net user /add verdict_pilot",
+      "creates": "verdict_pilot",
+      "kind": "attack",
+      "predicted": [
+        "New User Created Via Net.EXE"
+      ],
+      "why": "Pilot test, repeated."
+    },
+    {
+      "id": "user-ps",
+      "command": "powershell.exe -NoProfile -Command \"New-LocalUser -Name verdict_pilot2 -NoPassword\"",
+      "creates": "verdict_pilot2",
+      "kind": "attack",
+      "predicted": [],
+      "why": "Pilot miss, repeated. The library's rule for this cmdlet reads PowerShell script-block logs, which the lab does not collect."
+    },
+    {
+      "id": "user-list",
+      "command": "net user",
+      "creates": null,
+      "kind": "harmless",
+      "predicted": [],
+      "why": "Right program, but nothing is added."
+    },
+    {
+      "id": "encode",
+      "command": "certutil -f -encode C:\\Windows\\win.ini C:\\Windows\\Temp\\verdict_enc.txt",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "File Encoded To Base64 Via Certutil.EXE",
+        "File In Suspicious Location Encoded To Base64 Via Certutil.EXE"
+      ],
+      "why": "The output folder meets the second rule."
+    },
+    {
+      "id": "decode",
+      "command": "certutil -f -decode C:\\Windows\\Temp\\verdict_enc.txt C:\\Windows\\Temp\\verdict_dec.txt",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "File Decoded From Base64/Hex Via Certutil.EXE"
+      ],
+      "why": "Needs the file made by the test before it. Defender may block it, which makes the test invalid."
+    },
+    {
+      "id": "hash",
+      "command": "certutil -hashfile C:\\Windows\\win.ini SHA256",
+      "creates": null,
+      "kind": "harmless",
+      "predicted": [],
+      "why": "Ordinary use of the same program."
+    },
+    {
+      "id": "task-create",
+      "command": "schtasks /create /tn verdict_task /tr notepad.exe /sc onlogon /f",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "Scheduled Task Creation Via Schtasks.EXE",
+        "Suspicious Schtasks Schedule Types"
+      ],
+      "why": "A task that starts at logon."
+    },
+    {
+      "id": "task-query",
+      "command": "schtasks /query /tn verdict_task",
+      "creates": null,
+      "kind": "harmless",
+      "predicted": [],
+      "why": "Reads the task only."
+    },
+    {
+      "id": "runkey-add",
+      "command": "reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v verdict_run /t REG_SZ /d C:\\Windows\\Temp\\verdict.bat /f",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "Direct Autorun Keys Modification",
+        "Potential Persistence Attempt Via Run Keys Using Reg.EXE"
+      ],
+      "why": "The named file does not exist, so nothing would start."
+    },
+    {
+      "id": "runkey-query",
+      "command": "reg query HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+      "creates": null,
+      "kind": "harmless",
+      "predicted": [
+        "Potential Configuration And Service Reconnaissance Via Reg.EXE"
+      ],
+      "why": "Harmless, but the published rule covers it: an expected false alarm."
+    },
+    {
+      "id": "privileges",
+      "command": "whoami /priv",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "Security Privileges Enumeration Via Whoami.EXE"
+      ],
+      "why": "Common first step after a break-in; administrators use it too."
+    },
+    {
+      "id": "encoded",
+      "command": "powershell.exe -NoProfile -EncodedCommand VwByAGkAdABlAC0ASABvAHMAdAAgAHYAZQByAGQAaQBjAHQA",
+      "creates": null,
+      "kind": "attack",
+      "predicted": [
+        "Suspicious Execution of Powershell with Base64"
+      ],
+      "why": "Decodes to: Write-Host verdict"
+    }
+  ]
+}

@@ -42,6 +42,18 @@ Run on the host in an administrator PowerShell, from the repository root.
 
     uv run --project lab/tooling --locked sigma convert -t splunk -p sysmon -p splunk_windows <rule.yml>
 
+## Re-run with the wider rule library
+
+`rerun/tests.json` lists each command and the rules it should trigger. `rerun/build_search.py` lets
+Verdict's own matcher choose the rules, stops if they differ from the committed predictions, and
+writes one Splunk search for all of them:
+
+    uv run --directory apps/api python ../../lab/rerun/build_search.py --out <file outside the repository>
+
+Pass both files to `pilot/Invoke-Pilot.ps1` (`-TestFile`, `-SearchFile`). The search is put on the
+VM's desktop as `search.txt`. Rows named `(logged)` show that Splunk holds the event, so an
+empty result cannot pass for a quiet rule.
+
 ## Pilot
 
 `pilot/tests.json` holds the predictions, committed before the first run. `pilot/Invoke-Pilot.ps1`

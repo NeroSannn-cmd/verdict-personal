@@ -1,5 +1,5 @@
 <#
-Runs the tests in tests.json INSIDE the lab VM over PowerShell Direct and saves what Sysmon logged.
+Runs the tests in a test file (default: the pilot's) INSIDE the lab VM over PowerShell Direct and saves what Sysmon logged.
 It does not decide hits or misses: compare the ProcessGuid values with the Splunk results.
 Run on the host from an administrator PowerShell. Test commands never run on the host.
 #>
@@ -8,16 +8,20 @@ Run on the host from an administrator PowerShell. Test commands never run on the
 [CmdletBinding()]
 param(
     [string]$VmName = 'verdict-lab',
+    [string]$TestFile = (Join-Path $PSScriptRoot 'tests.json'),
+    [string]$SearchFile,
     [string]$Results = (Join-Path $env:USERPROFILE 'verdict-lab\results')
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ProcessTree.ps1')
 if (@(Get-VMNetworkAdapter -VMName $VmName).Count -ne 0) { throw 'The VM has a network adapter. Remove it first.' }
-$plan = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'tests.json') -Raw | ConvertFrom-Json
+$plan = Get-Content -LiteralPath $TestFile -Raw | ConvertFrom-Json
 
 $session = New-PSSession -VMName $VmName -Credential (Get-Credential -Message "Local administrator account INSIDE $VmName")
 try {
+    # Copied first, so a failed copy stops the run before any test.
+    if ($SearchFile) { Copy-Item -LiteralPath $SearchFile -Destination 'C:\Users\Public\Desktop\search.txt' -ToSession $session }
     $rows = foreach ($test in $plan.tests) {
         $run = Invoke-Command -Session $session -ArgumentList $test.command, $test.creates {
             param($command, $creates)
@@ -49,7 +53,7 @@ try {
         $tree = @(Get-ProcessTree -Events $run.Events -RootId $run.RootId)
         # The first event is our own cmd.exe wrapper, so real telemetry needs more than that one.
         $valid = $tree.Count -gt 1 -and $run.ExitCode -eq 0 -and $run.Created -ne $false
-        Write-Host ("{0,-9} valid={1} exit={2} account created={3} predicted={4}" -f $test.id, $valid, $run.ExitCode, $run.Created, $test.predicted)
+        Write-Host ("{0,-12} valid={1} exit={2} account created={3} predicted={4}" -f $test.id, $valid, $run.ExitCode, $run.Created, ($test.predicted -join '; '))
         foreach ($e in $tree) { Write-Host "          $($e.ProcessGuid)  $($e.CommandLine)" }
         [pscustomobject]@{
             Id = $test.id; Command = $test.command; Predicted = $test.predicted; Valid = $valid
@@ -59,6 +63,6 @@ try {
 }
 finally { Remove-PSSession $session }
 New-Item -ItemType Directory -Path $Results -Force | Out-Null
-$out = Join-Path $Results ('pilot-{0:yyyyMMdd-HHmmss}.json' -f (Get-Date))
+$out = Join-Path $Results ('{0}-{1:yyyyMMdd-HHmmss}.json' -f (Split-Path (Split-Path $TestFile -Parent) -Leaf), (Get-Date))
 $rows | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding UTF8
 Write-Host "Saved $out"
