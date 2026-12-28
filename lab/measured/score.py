@@ -2,7 +2,7 @@
 
     python lab/measured/score.py <results folder> [--run <run.json>]
 
-An alert counts for a test only if its event id belongs to a process or script that the test started.
+An alert counts for a test only if its event id belongs to a process or script the test started.
 A test is left out of the rate and listed if a program was missing or its events were not logged.
 """
 
