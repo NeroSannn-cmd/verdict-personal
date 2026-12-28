@@ -3,7 +3,10 @@ Runs INSIDE the lab VM only. Installs Sysmon and Splunk and turns off Remote Des
 Started by Install-LabGuest.ps1. It does not touch Microsoft Defender.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][securestring]$SplunkPassword)
+param(
+    [Parameter(Mandatory)][securestring]$SplunkPassword,
+    [Parameter(Mandatory)][string]$TimeZoneId
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -13,6 +16,10 @@ $name = if (Test-Path $key) { (Get-ItemProperty $key).VirtualMachineName } else 
 if ($name -ne 'verdict-lab') { throw 'This is not the lab VM. Nothing was changed.' }
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run as administrator.' }
+
+# Hyper-V hands the VM the host's local time. With another time zone the clock jumps by hours
+# when it is corrected, and events land outside the test window.
+Set-TimeZone -Id $TimeZoneId
 
 $setup = 'C:\lab\setup'
 function Invoke-Checked([string]$File, [string[]]$Arguments) {

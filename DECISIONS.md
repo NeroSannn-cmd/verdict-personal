@@ -92,3 +92,5 @@ Why: a smaller change to verify, and very new releases carry more supply-chain r
 | 2026-12-28 | Splunk rather than Elastic for the lab | Elastic | One installer, and sigma-cli converts to it directly |
 | 2026-12-28 | A Sysmon config that logs every process start | A community config | Community configs filter events, which would look like missed detections. Cost: more noise |
 | 2026-12-28 | Lab tooling in its own locked environment under `lab/tooling` | Add it to the API's dependencies | The app does not need it |
+| 2026-12-28 | Connect the lab VM once to activate Windows, before any test (narrows the "no network adapter" row above) | Stay offline | The evaluation was already in its expired state and may shut down hourly. Activation lasts 90 days |
+| 2026-12-28 | Give the lab VM the host's time zone | Leave the installer default | The clock jumped 16 hours after a restart, which would put events outside the test window |

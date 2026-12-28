@@ -4,11 +4,13 @@ An isolated Windows VM that measures two things: whether Verdict picks the right
 a file, and whether that rule fires on the behaviour. The rules are SigmaHQ's, not Verdict's.
 Nothing here is part of the app, and the app has no SIEM connector.
 
-**Status: tooling ready, VM not built yet, no results yet.**
+**Status: VM built and isolated, pilot not run yet, no results yet.**
 
 ## Isolation
 
-- The VM never has a network adapter. Files go in and out over PowerShell Direct.
+- The VM has no network adapter during any test. Files go in and out over PowerShell Direct.
+- It was online once, on 2026-12-28, only to activate the Windows evaluation. That was before any
+  test ran, and the adapter was then removed and the isolation check passed.
 - Hyper-V guest file copy and the guest's Remote Desktop service are off, so an enhanced session
   cannot share the clipboard or drives.
 - Test commands run only inside the VM. `guest/Setup-Guest.ps1` stops unless Hyper-V says the
@@ -31,8 +33,10 @@ Run on the host in an administrator PowerShell, from the repository root.
 1. `lab\vm\New-LabVm.ps1 -IsoPath <Windows 11 Enterprise evaluation ISO>`
 2. `Start-VM verdict-lab; vmconnect localhost verdict-lab`, then install Windows with a local account.
 3. `lab\vm\Install-LabGuest.ps1 -AcceptSysmonEula -AcceptSplunkLicense`
-4. `lab\vm\Test-LabIsolation.ps1`
-5. `Checkpoint-VM -Name verdict-lab -SnapshotName clean`
+4. Activate Windows: add an adapter, run `slmgr /ato` in the guest, remove the adapter. The
+   evaluation starts with its grace period expired, and `slmgr /rearm` did not help.
+5. `lab\vm\Test-LabIsolation.ps1`
+6. `Checkpoint-VM -Name verdict-lab -SnapshotName clean`
 
 ## Convert an exported rule
 

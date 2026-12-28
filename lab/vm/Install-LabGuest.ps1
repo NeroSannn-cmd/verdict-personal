@@ -45,10 +45,10 @@ try {
         (Join-Path $guestDir 'Setup-Guest.ps1'), $msi) {
         Copy-Item -LiteralPath $f -Destination C:\lab\setup\ -ToSession $session -Force
     }
-    Invoke-Command -Session $session -ArgumentList $splunkPassword {
-        param($pw)
+    Invoke-Command -Session $session -ArgumentList $splunkPassword, (Get-TimeZone).Id {
+        param($pw, $tz)
         Set-ExecutionPolicy -Scope Process Bypass -Force
-        & C:\lab\setup\Setup-Guest.ps1 -SplunkPassword $pw
+        & C:\lab\setup\Setup-Guest.ps1 -SplunkPassword $pw -TimeZoneId $tz
     }
 }
 finally { Remove-PSSession $session }
