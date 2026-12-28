@@ -88,3 +88,7 @@
 Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
 advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
 Why: a smaller change to verify, and very new releases carry more supply-chain risk.
+| 2026-12-28 | SOC lab in one Hyper-V VM with no network adapter, with Splunk inside it | A host-only network, or Splunk on the host | Nothing to misconfigure, and files still move over PowerShell Direct. Cost: Splunk shares the machine under test |
+| 2026-12-28 | Splunk rather than Elastic for the lab | Elastic | One installer, and sigma-cli converts to it directly |
+| 2026-12-28 | A Sysmon config that logs every process start | A community config | Community configs filter events, which would look like missed detections. Cost: more noise |
+| 2026-12-28 | Lab tooling in its own locked environment under `lab/tooling` | Add it to the API's dependencies | The app does not need it |
