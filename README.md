@@ -90,7 +90,7 @@ text, to get markup or links into the report, or to put your own secrets into a 
 - 30 uploads a minute. The newest 200 reports are kept (at most 64 MiB).
 - A secret written outside a URL in a file's text (`password=...`) is sent to the model.
 
-`PROGRESS.md` lists the known flaws in detail.
+[`LIMITS.md`](LIMITS.md) lists the known flaws in detail.
 
 ## Your data
 

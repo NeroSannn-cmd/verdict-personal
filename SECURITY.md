@@ -21,7 +21,7 @@ model and no other check. Without an Anthropic API key there is no verdict for a
 ## Known limits
 
 Parsers run in a separate process with a time and memory cap. That is not a sandbox. The open
-flaws are listed in [`PROGRESS.md`](PROGRESS.md).
+flaws are listed in [`LIMITS.md`](LIMITS.md).
 
 ## Reporting a problem
 

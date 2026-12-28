@@ -36,3 +36,7 @@ next-env.d.ts
 *.db
 *.sqlite*
 CLAUDE.local.md
+
+# Local working notes
+CLAUDE.md
+PROGRESS.md
