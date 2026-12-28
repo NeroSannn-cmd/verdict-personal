@@ -38,6 +38,8 @@ try {
     Write-Host 'Checking that both logs reach Splunk.'
     Invoke-Command -Session $session -ArgumentList $splunkLogin {
         param($login)
+        $ErrorActionPreference = 'Stop'
+        Set-ExecutionPolicy -Scope Process Bypass -Force
         . C:\lab\run\LabGuest.ps1
         New-Item -ItemType Directory -Path C:\lab\run\files -Force | Out-Null
         Wait-SplunkAnswer $login
