@@ -1,0 +1,782 @@
+{
+ "dropped": {
+  "needs a payload file": 27,
+  "needs the internet": 24
+ },
+ "tests": [
+  {
+   "id": "fec27f65-db86-4c2d-b66c-61945aee87c2",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled Task Startup Script",
+   "sha256": "b075406c6f3d7537b4c1425135ce46aed79761db3bbc85119b013a7bc4a006d1",
+   "offered": [
+    "Schtasks Creation Or Modification With SYSTEM Privileges",
+    "Suspicious Command Patterns In Scheduled Task Creation",
+    "Suspicious Schtasks Schedule Types",
+    "Suspicious Schtasks Schedule Type With High Privileges",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "42f53695-ad4a-4546-abb6-7d837f644a71",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled task Local",
+   "sha256": "d452e66a129eb8f061e6efd1a107b1ffc2278ab6404580f9447a7a70225a1f4f",
+   "offered": [
+    "Suspicious Schtasks Schedule Types",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "2e5eac3e-327b-4a88-a0c0-c4057039a8dd",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled task Remote",
+   "sha256": "3435172eaf51779a1976942f8f6d41e5d4baf03d5715c43700467779ec985cb8",
+   "offered": [
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "af9fd58f-c4ac-4bf2-a9ba-224b71ff25fd",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Powershell Cmdlet Scheduled Task",
+   "sha256": "7efd6933d722a87a653ecee0c07ba10844484f418124da0a6b3ab1120b1eac80",
+   "offered": [
+    "Powershell Create Scheduled Task"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "e895677d-4f06-49ab-91b6-ae3742d0a2ba",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled Task Executing Base64 Encoded Commands From Registry",
+   "sha256": "375beb705e64808e501ae1b5c73288e5360eebe1ee9008d13b0957f237c61ea4",
+   "offered": [
+    "Base64 Encoded PowerShell Command Detected",
+    "Scheduled Task Executing Encoded Payload from Registry",
+    "Suspicious Command Patterns In Scheduled Task Creation",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "dda6fc7b-c9a6-4c18-b98d-95ec6542af6d",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "PowerShell Modify A Scheduled Task",
+   "sha256": "e097ff483b5f2469b240b9d27ffd30ebffe6cd738d80671518911be369fd2e36",
+   "offered": [
+    "Powershell Create Scheduled Task"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "8fcfa3d5-ea7d-4e1c-bd3e-3c4ed315b7d2",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled Task Persistence via CompMgmt.msc",
+   "sha256": "861649e72277e265f4cf49432b3930686283a75cbbb54d26be370c6bc0c5d4ba",
+   "offered": [
+    "Suspicious Schtasks Schedule Type With High Privileges",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "02124c37-767e-4b76-9383-c9fc366d9d4c",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Scheduled Task Persistence via Eventviewer.msc",
+   "sha256": "4a670e3a2992ef225efc1ff6c61914627e378f87637ded9579995637a5166186",
+   "offered": [
+    "Suspicious Schtasks Schedule Type With High Privileges",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "1a73e89e-a5de-404d-9784-5c2aa0b38a29",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Turla Topinambour Dropper and Scheduled Task Persistence",
+   "sha256": "9c8beaf17fd112fc948c1f1fa8592e987077ab4576dc1e3a1583b19994ebd6d9",
+   "offered": [
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "6731e8a0-5aeb-4180-8a90-4f8852e56de6",
+   "group": "T1053.005",
+   "kind": "attack",
+   "name": "Turla KopiLuwak Scheduled Task for JavaScript Stager",
+   "sha256": "82342fa151ef7c6596fd5ab82222cbbf3cd5ac7ec40ae1829b84f338719defa8",
+   "offered": [
+    "Suspicious Command Patterns In Scheduled Task Creation",
+    "Suspicious Schtasks Schedule Types",
+    "Schedule Task Creation From Env Variable Or Potentially Suspicious Path Via Schtasks.EXE",
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "2ca61766-b456-4fcf-a35a-1233685e1cad",
+   "group": "T1105",
+   "kind": "attack",
+   "name": "OSTAP Worming Activity",
+   "sha256": "68497294330a4464dd9821477002b38f180f1331231201b5bf2ac1d26f19caa7",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "fa5a2759-41d7-4e13-a19c-e8f28a53566f",
+   "group": "T1105",
+   "kind": "attack",
+   "name": "svchost writing a file to a UNC path",
+   "sha256": "7825653c03ea18bacba40ecb12bc1104131bce9dc97e554516431297d3a918fa",
+   "offered": [
+    "Svchost Execution Without CLI Flags"
+   ],
+   "predicted": "no alert",
+   "why": "The text the rule matched belongs to 'copy', which starts no process. The real process has arguments."
+  },
+  {
+   "id": "5f507e45-8411-4f99-84e7-e38530c45d01",
+   "group": "T1105",
+   "kind": "attack",
+   "name": "File download with finger.exe on Windows",
+   "sha256": "8d6e43d2ef188aebbf3f7e5dc52824b556a12cdebe91a2d198a9d0506f13ad26",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "6657864e-0323-4206-9344-ac9cd7265a4f",
+   "group": "T1136.001",
+   "kind": "attack",
+   "name": "Create a new user in a command prompt",
+   "sha256": "b0a3196fca6ac61b71fa9638ef8624d4469521212ad1663ab7e1382edfa0d019",
+   "offered": [
+    "New User Created Via Net.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "bc8be0ac-475c-4fbf-9b1d-9fffd77afbde",
+   "group": "T1136.001",
+   "kind": "attack",
+   "name": "Create a new user in PowerShell",
+   "sha256": "e313dabbd42b19f2d14a7039eb4e6121dca4967b30faf4d03f6cfb2ae052a86b",
+   "offered": [
+    "PowerShell Create Local User",
+    "Powershell LocalAccount Manipulation"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "fda74566-a604-4581-a4cc-fbbe21d66559",
+   "group": "T1136.001",
+   "kind": "attack",
+   "name": "Create a new Windows admin user",
+   "sha256": "1c9a17cf1213290d87a8640425d08258c8fef91b4e4bfd9dedd02ab0dc11ea1f",
+   "offered": [
+    "New User Created Via Net.EXE",
+    "User Added to Local Administrators Group"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "dc6fe391-69e6-4506-bd06-ea5eeb4082f8",
+   "group": "T1140",
+   "kind": "attack",
+   "name": "Deobfuscate/Decode Files Or Information",
+   "sha256": "bacb1f5d92b97a6b8c2a126b3cf1c958d5dd2eeddd006b8d881d34ff3121ee0c",
+   "offered": [
+    "File Decoded From Base64/Hex Via Certutil.EXE",
+    "File Encoded To Base64 Via Certutil.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "71abc534-3c05-4d0c-80f7-cbe93cb2aa94",
+   "group": "T1140",
+   "kind": "attack",
+   "name": "Certutil Rename and Decode",
+   "sha256": "d18b3c77bed7f06db2f914c8199b4f7b7c7c7f2d92f5c7595a7d495befeab6de",
+   "offered": [
+    "LOL-Binary Copied From System Directory"
+   ],
+   "predicted": "no alert",
+   "why": "'copy' is part of cmd.exe. Rules for certutil itself may fire on the renamed copy, but Verdict did not offer them."
+  },
+  {
+   "id": "1ae5ea1f-0a4e-4e54-b2f5-4ac328a7f421",
+   "group": "T1218.010",
+   "kind": "attack",
+   "name": "Regsvr32 Registering Non DLL",
+   "sha256": "89662349bbbf80f48455fac9913da77677bd7996ead1800b685dd0b7e626c61b",
+   "offered": [
+    "Regsvr32 DLL Execution With Suspicious File Extension"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "43819286-91a9-4369-90ed-d31fb4da2c01",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Delete Volume Shadow Copies",
+   "sha256": "4553504e47c82cec9c1e5f376f58c7b3c3dbd7649a96086f6eeca977f23f2715",
+   "offered": [
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "6a3ff8dd-f49c-4272-a658-11c2fe58bd88",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Delete Volume Shadow Copies via WMI",
+   "sha256": "158f5c612d22df0c34e374231ba8e65e6d670c7833b99dba52b31b6e9a5a7ce1",
+   "offered": [
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "263ba6cb-ea2b-41c9-9d4e-b652dadd002c",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - wbadmin Delete Windows Backup Catalog",
+   "sha256": "741712723d08c93f38a4985b13d05c164119c4cd16e71e5c49d90e0276cd7023",
+   "offered": [
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "cf21060a-80b3-4238-a595-22525de4ab81",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Disable Windows Recovery Console Repair",
+   "sha256": "1cb5229406f76ec8f01c4636868594c30dbd711a922f3405b96e249d472743df",
+   "offered": [
+    "Boot Configuration Tampering Via Bcdedit.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "39a295ca-7059-4a88-86f6-09556c1211e7",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Delete Volume Shadow Copies via WMI with PowerShell",
+   "sha256": "1c72baa6ae70209cac6e1fdcfd44e34071c0883615df448c61ddbea708977f18",
+   "offered": [
+    "Deletion of Volume Shadow Copies via WMI with PowerShell",
+    "Deletion of Volume Shadow Copies via WMI with PowerShell - PS Script",
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "6b1dbaf6-cc8a-4ea6-891f-6058569653bf",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Delete Backup Files",
+   "sha256": "4e6d565cccf13bf4c4bf6f31f4b1244fdb3d58be28880e87dbcf2ec8f3f9a871",
+   "offered": [
+    "Potential Ryuk Ransomware Activity"
+   ],
+   "predicted": "no alert",
+   "why": "'del' is part of cmd.exe, so no process carries the command the rule looks for."
+  },
+  {
+   "id": "584331dd-75bc-4c02-9e0b-17f5fd81c748",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - wbadmin Delete systemstatebackup",
+   "sha256": "8c4f344df311e5510f98bdf1f7b72c31a1b0afcd770bdc5edec952c112bbfe32",
+   "offered": [
+    "All Backups Deleted Via Wbadmin.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "1c68c68d-83a4-4981-974e-8993055fa034",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Disable the SR scheduled task",
+   "sha256": "6ea0e3fe9723bc07e3a2c423d52cbd76e6b86609daea77564ea4c65650fb44ee",
+   "offered": [
+    "Disable Important Scheduled Task"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "66e647d1-8741-4e43-b7c1-334760c2047f",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Disable System Restore Through Registry",
+   "sha256": "8e555949217d8409a0f8d3fed870f163c096e130e1cdfa1efe01190bb069b4d2",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "da558b07-69ae-41b9-b9d4-4d98154a7049",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - vssadmin Resize Shadowstorage Volume",
+   "sha256": "9064af9989115c9c3bf7a08c679b06168b7148078a5551297119a95bb544b07d",
+   "offered": [
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "a4420f93-5386-4290-b780-f4f66abc7070",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Modify VSS Service Permissions",
+   "sha256": "cca44233faf83c9dd12dfe5575dc68a4fb8c2755320847eadbfd6bdbd8b7b7e5",
+   "offered": [
+    "Allow Service Access Using Security Descriptor Tampering Via Sc.EXE",
+    "Deny Service Access Using Security Descriptor Tampering Via Sc.EXE",
+    "Service Security Descriptor Tampering Via Sc.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "42111a6f-7e7f-482c-9b1b-3cfd090b999c",
+   "group": "T1490",
+   "kind": "attack",
+   "name": "Windows - Delete Volume Shadow Copies via Diskshadow",
+   "sha256": "128a216784b29f6a85b387010f52831f17f5a8c1105dad94c339d55b3f9481a5",
+   "offered": [
+    "Shadow Copies Deletion Using Operating Systems Utilities"
+   ],
+   "predicted": "no alert",
+   "why": "The delete command goes through a pipe, not the command line. Client Windows may also lack diskshadow."
+  },
+  {
+   "id": "ed366cde-7d12-49df-a833-671904770b9f",
+   "group": "T1543.003",
+   "kind": "attack",
+   "name": "Modify Fax service to run PowerShell",
+   "sha256": "12cdd95bdb219979e835003fbb02ca3a797525137b251d0e296831dc04b94364",
+   "offered": [
+    "Suspicious Service Path Modification",
+    "Potential Persistence Attempt Via Existing Service Tampering"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "1f896ce4-8070-4959-8a25-2658856a70c9",
+   "group": "T1543.003",
+   "kind": "attack",
+   "name": "Modify Service to Run Arbitrary Binary (Powershell)",
+   "sha256": "0656f6d7bf1194b2e49cfd57919eb2a39f089c5319732f08d62b2336e406930e",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "e55be3fd-3521-4610-9d1a-e210e42dcf05",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Reg Key Run",
+   "sha256": "dbe79a0835aa7ada1c18af6b3b1060b0909c6aef4871cab58f55c7dd6c552b26",
+   "offered": [
+    "Direct Autorun Keys Modification",
+    "Potential Persistence Attempt Via Run Keys Using Reg.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "554cbd88-cde1-4b56-8168-0be552eed9eb",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Reg Key RunOnce",
+   "sha256": "4239c0eb34f80ee780efa7a63fd75789095b82944ad057052cb6b531acaef135",
+   "offered": [
+    "Direct Autorun Keys Modification",
+    "Potential Persistence Attempt Via Run Keys Using Reg.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "24e55612-85f6-4bd6-ae74-a73d02e3441d",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Add Executable Shortcut Link to User Startup Folder",
+   "sha256": "ce2110c69f103556fe7e2513d75bdc3d7cc8ce5cedc06d57a261edc27adc4cd8",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "bda6a3d6-7aa7-4e89-908b-306772e9662f",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Add persistance via Recycle bin",
+   "sha256": "651fafb01b7ce7b3c48c7ea2c3e69e1ed7e3041f01e8a09d7b239c9dc0adae35",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "9dc7767b-30c1-4cc4-b999-50cab5e27891",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "SystemBC Malware-as-a-Service Registry",
+   "sha256": "751f19830767f841f2c045ed5ae8b309d370f6d88c4b87fc2e0bf419ad4cdb49",
+   "offered": [
+    "Change PowerShell Policies to an Insecure Level",
+    "Suspicious PowerShell WindowStyle Option"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "acfef903-7662-447e-a391-9c91c2f00f7b",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Change Startup Folder - HKLM Modify User Shell Folders Common Startup Value",
+   "sha256": "94ae010fa965f6d678fcf8c7fdc7f4159b1c340371c8890925b2c30cf8ccc056",
+   "offered": [
+    "LOL-Binary Copied From System Directory"
+   ],
+   "predicted": "no alert",
+   "why": "Copy-Item runs inside PowerShell. The offered rule reads command lines only."
+  },
+  {
+   "id": "8834b65a-f808-4ece-ad7e-2acdf647aafa",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Change Startup Folder - HKCU Modify User Shell Folders Startup Value",
+   "sha256": "9f629c1b185ca7d6c1ab84d4fb19ed51d7cc216e87c5abd43c96794402009499",
+   "offered": [
+    "LOL-Binary Copied From System Directory"
+   ],
+   "predicted": "no alert",
+   "why": "Copy-Item runs inside PowerShell. The offered rule reads command lines only."
+  },
+  {
+   "id": "a70faea1-e206-4f6f-8d9a-67379be8f6f1",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "HKCU - Policy Settings Explorer Run Key",
+   "sha256": "56bc28601fc9d370b8261156e22201a203c1843e15dc2733edf976a947155207",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "b5c9a9bc-dda3-4ea0-b16a-add8e81ab75f",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "HKLM - Policy Settings Explorer Run Key",
+   "sha256": "3a4750d51196d5c7ebe2cbc7c243cbc59c4639f7376aad0e73ec95f982c1899c",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "f7fab6cc-8ece-4ca7-a0f1-30a22fccd374",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "HKLM - Append Command to Winlogon Userinit KEY Value",
+   "sha256": "a9cadc2da590e2edcc79dc80bfea4dd3a60e4cbee31dc1135375d38610e4d976",
+   "offered": [
+    "Winlogon Helper DLL"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "1d958c61-09c6-4d9e-b26b-4130314e520e",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "HKLM - Modify default System Shell - Winlogon Shell KEY Value ",
+   "sha256": "ab62d19f7e375af15dc56827bd4c435211c5ab69aa40a03433e44d9da8bfaec9",
+   "offered": [
+    "Winlogon Helper DLL"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "b051b3c0-66e7-4a81-916d-e6383bd3a669",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Allowing custom application to execute during new RDP logon session",
+   "sha256": "d002b9abc7e4e3e2bc9821a243d6698fbeadbc482be4502b34b91ad2e2e0c9c7",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "6e1666d5-3f2b-4b9a-80aa-f011322380d4",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Creating Boot Verification Program Key for application execution during successful boot",
+   "sha256": "49f44ea0c068edc8c4c4c2c8cad138ad847ef023f6358ba6828ddff4f64d35e4",
+   "offered": [
+    "Potential Persistence Attempt Via Existing Service Tampering"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "de47f4a0-2acb-416d-9a6b-cee584a4c4d1",
+   "group": "T1547.001",
+   "kind": "attack",
+   "name": "Add persistence via Windows Context Menu",
+   "sha256": "93026c149fdf45e9901ff4e4f388b905b5c3ac00a5ecadc7931b7b68a9f154ed",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-01",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Computer details",
+   "sha256": "d51e34a47a79465a0ef3916fe01fe667e8e4281ef3b676569e6a1a33419e51ea",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-02",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Network settings",
+   "sha256": "59cb534e02a16fd3d21d1ba5d34ee15e665d7a955751171249563d1192aa33e4",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-03",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Running programs",
+   "sha256": "f5e6af38512c198630bf032825c3ad6289cf182b7acc0fe21510d2874b524e06",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-04",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Running services",
+   "sha256": "ca2115e02c4589eb1ff110aa1f5c88f24b47378515cda829c7455d1348d88ed2",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-05",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Service settings",
+   "sha256": "19dd49c4ecc2e66d87081348acaacaf48fcaad30ebcccec336aa708eb3a59d93",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-06",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Accounts",
+   "sha256": "03ee627a2557d83d28a90857678966709ec24582434a5d2f0653012b088276d1",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-07",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Administrators group",
+   "sha256": "23392f7a6861b3a585caee44cda622ca7380590afd4a5cfe4f1eb84ef28bbf37",
+   "offered": [
+    "Suspicious Group And Account Reconnaissance Activity Using Net.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "harmless-08",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Scheduled tasks",
+   "sha256": "9e29851b997e8c118aee14039b7a242224e7846dc3d49416b4ae441d42b6e5f2",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-09",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Boot settings",
+   "sha256": "a3c2ff040a270c4166ea818f94da4ef0771e20e5afb084c16e7ad204bebb6d10",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-10",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Shadow copies",
+   "sha256": "e70e7f30da2b94faf1516aee540e83ff200ee5c727221d171a3e99427c2d3839",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-11",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "File hash",
+   "sha256": "86f5cb949d554ef8e42d9d6ec8f16afcbc112c168d372bab492ffe7c7c60bfa1",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-12",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Startup programs",
+   "sha256": "c49ca66961b4818c2b140cea4a135014e0d59afa84b9e7d3c0703941fe299da3",
+   "offered": [
+    "Potential Configuration And Service Reconnaissance Via Reg.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "harmless-13",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Set an application option",
+   "sha256": "c01648f2b27f500ca26463232cf492890c75404a42a544f665f07022c5e487be",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-14",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Copy a document folder",
+   "sha256": "47e918c79c7e874a326e99e7d50b0dd2f89e0cce3abf0296d2d5e8b964c150e5",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-15",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Register a system library",
+   "sha256": "d11ea6e7127bd3d1814c7576203973a0e47955e3cbdfc4bc77919ea5e08a177c",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-16",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Create a daily backup task",
+   "sha256": "d2bc33296aaf3e77f629543818bb8a5ac579cb43770aea5d2b523009d6b968ef",
+   "offered": [
+    "Scheduled Task Creation Via Schtasks.EXE"
+   ],
+   "predicted": "alert",
+   "why": ""
+  },
+  {
+   "id": "harmless-17",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Service list to a file",
+   "sha256": "e238f96f5653b81063811d6e630fb2cad48ffba811e20d6e6030a9c5f1b87f94",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-18",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Recent errors",
+   "sha256": "d64fc703bc819561253abdbdbf1d2b08ff350efe2bb7db35e49e75eee1bc146a",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-19",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Disk space",
+   "sha256": "7516f831bf606269ca19b1864a82466129bee048db227e0ca23d9f62d53242c5",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  },
+  {
+   "id": "harmless-20",
+   "group": "harmless",
+   "kind": "harmless",
+   "name": "Remove old temporary files",
+   "sha256": "670f747e1784280ebe13b7be78abb8d8d913e20da6a815f521f01a3647e03ad1",
+   "offered": [],
+   "predicted": "no alert",
+   "why": "No rule was offered."
+  }
+ ]
+}

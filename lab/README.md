@@ -4,7 +4,7 @@ An isolated Windows VM that measures two things: whether Verdict picks the right
 a file, and whether that rule fires on the behaviour. The rules are SigmaHQ's, not Verdict's.
 Nothing here is part of the app, and the app has no SIEM connector.
 
-**Status: VM built and isolated, pilot not run yet, no results yet.**
+**Status: pilot and re-run done (`pilot/RESULTS.md`, `rerun/RESULTS.md`). Measured run prepared, not run yet.**
 
 ## Isolation
 
@@ -37,6 +37,24 @@ Run on the host in an administrator PowerShell, from the repository root.
    evaluation starts with its grace period expired, and `slmgr /rearm` did not help.
 5. `lab\vm\Test-LabIsolation.ps1`
 6. `Checkpoint-VM -Name verdict-lab -SnapshotName clean`
+
+## Measured run
+
+47 Atomic Red Team tests and 20 ordinary admin commands, each run as a `.bat` or `.ps1` file. The
+tests are every Windows test in the nine pinned technique files, except those that need the internet
+(24) or an extra payload file (27). Verdict picks the rules with the same step an upload goes
+through. `measured/tests.json` holds the picks and predictions, committed before the run.
+
+1. `uv run --directory apps/api python ../../lab/measured/build_run.py --atomics <folder> --out <run.json>`
+2. `lab\measured\Prepare-Lab.ps1 -FromClean` turns on script-block logging, turns Defender off in the
+   VM, checks both logs in Splunk and takes the checkpoint `measured`.
+3. `lab\measured\Invoke-MeasuredRun.ps1` goes back to that checkpoint before each technique. It asks
+   Splunk's own API inside the VM, so no port is opened and nothing is read off a screen.
+4. `python lab/measured/score.py <results folder>`
+
+A test counts as detected only if a rule that Verdict offered fired on a process or script which that
+test started. Tests with a missing program or missing events are listed and left out of the rate.
+Checks that need no VM: `pytest lab/measured`, `python lab/guest/fake_splunk.py`.
 
 ## Convert an exported rule
 

@@ -1,0 +1,102 @@
+[
+ {
+  "name": "Computer details",
+  "suffix": ".bat",
+  "content": "systeminfo"
+ },
+ {
+  "name": "Network settings",
+  "suffix": ".bat",
+  "content": "ipconfig /all"
+ },
+ {
+  "name": "Running programs",
+  "suffix": ".bat",
+  "content": "tasklist /v"
+ },
+ {
+  "name": "Running services",
+  "suffix": ".bat",
+  "content": "sc query state= all"
+ },
+ {
+  "name": "Service settings",
+  "suffix": ".bat",
+  "content": "sc qc Spooler"
+ },
+ {
+  "name": "Accounts",
+  "suffix": ".bat",
+  "content": "net user"
+ },
+ {
+  "name": "Administrators group",
+  "suffix": ".bat",
+  "content": "net localgroup administrators"
+ },
+ {
+  "name": "Scheduled tasks",
+  "suffix": ".bat",
+  "content": "schtasks /query /fo LIST"
+ },
+ {
+  "name": "Boot settings",
+  "suffix": ".bat",
+  "content": "bcdedit /enum"
+ },
+ {
+  "name": "Shadow copies",
+  "suffix": ".bat",
+  "content": "vssadmin list shadows"
+ },
+ {
+  "name": "File hash",
+  "suffix": ".bat",
+  "content": "certutil -hashfile C:\\Windows\\win.ini SHA256"
+ },
+ {
+  "name": "Startup programs",
+  "suffix": ".bat",
+  "content": "reg query HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+ },
+ {
+  "name": "Set an application option",
+  "suffix": ".bat",
+  "content": "reg add HKCU\\Software\\ExampleApp /v Theme /t REG_SZ /d dark /f"
+ },
+ {
+  "name": "Copy a document folder",
+  "suffix": ".bat",
+  "content": "robocopy C:\\Windows\\Help C:\\lab\\copy /E /NFL /NDL"
+ },
+ {
+  "name": "Register a system library",
+  "suffix": ".bat",
+  "content": "regsvr32 /s C:\\Windows\\System32\\msxml3.dll"
+ },
+ {
+  "name": "Create a daily backup task",
+  "suffix": ".bat",
+  "content": "schtasks /create /tn \"Nightly Backup\" /tr \"C:\\Tools\\backup.exe\" /sc daily /st 02:00 /f"
+ },
+ {
+  "name": "Service list to a file",
+  "suffix": ".ps1",
+  "content": "Get-Service | Where-Object Status -eq 'Running' | Export-Csv C:\\lab\\services.csv -NoTypeInformation"
+ },
+ {
+  "name": "Recent errors",
+  "suffix": ".ps1",
+  "content": "Get-WinEvent -FilterHashtable @{LogName='System'; Level=2} -MaxEvents 20 -ErrorAction SilentlyContinue | Format-Table TimeCreated, Id, Message"
+ },
+ {
+  "name": "Disk space",
+  "suffix": ".ps1",
+  "content": "Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID, Size, FreeSpace"
+ },
+ {
+  "name": "Remove old temporary files",
+  "suffix": ".ps1",
+  "content": "Get-ChildItem $env:TEMP -Filter *.tmp | Where-Object LastWriteTime -lt (Get-Date).AddDays(-30) | Remove-Item -ErrorAction SilentlyContinue"
+ }
+]

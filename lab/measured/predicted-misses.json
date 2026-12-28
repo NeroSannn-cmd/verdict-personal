@@ -1,0 +1,8 @@
+{
+ "6b1dbaf6-cc8a-4ea6-891f-6058569653bf": "'del' is part of cmd.exe, so no process carries the command the rule looks for.",
+ "acfef903-7662-447e-a391-9c91c2f00f7b": "Copy-Item runs inside PowerShell. The offered rule reads command lines only.",
+ "8834b65a-f808-4ece-ad7e-2acdf647aafa": "Copy-Item runs inside PowerShell. The offered rule reads command lines only.",
+ "71abc534-3c05-4d0c-80f7-cbe93cb2aa94": "'copy' is part of cmd.exe. Rules for certutil itself may fire on the renamed copy, but Verdict did not offer them.",
+ "fa5a2759-41d7-4e13-a19c-e8f28a53566f": "The text the rule matched belongs to 'copy', which starts no process. The real process has arguments.",
+ "42111a6f-7e7f-482c-9b1b-3cfd090b999c": "The delete command goes through a pipe, not the command line. Client Windows may also lack diskshadow."
+}
