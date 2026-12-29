@@ -87,6 +87,77 @@ def test_parts_on_different_lines_are_not_joined():
     assert match_rules("certutil\n-decode a b") == []
 
 
+# --- lines that start no process, and renamed programs ---------------------- #
+
+RYUK = "Potential Ryuk Ransomware Activity"
+COPIED = "LOL-Binary Copied From System Directory"
+WIPE = r"del /s /f /q c:\*.bac c:\*.bak c:\*.bkf"
+TAKE = r"copy C:\Windows\System32\certutil.exe %temp%\tcm.tmp"
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "title"),
+    [
+        (WIPE, "a.bat", RYUK),
+        ("@" + WIPE, "a.cmd", RYUK),
+        (TAKE, "a.bat", COPIED),
+        (r"Copy-Item C:\Windows\System32\calc.exe $env:TMP\x.exe", "a.ps1", COPIED),
+        (r"md c:\x & copy C:\Windows\System32\calc.exe c:\x\y.exe", "a.bat", COPIED),
+    ],
+)
+def test_a_script_line_that_starts_no_process_gets_no_process_rule(text, name, title):
+    assert title not in _titles(text, name)
+
+
+@pytest.mark.parametrize(
+    ("text", "name", "title"),
+    [
+        (f'cmd /c "{WIPE}"', "a.bat", RYUK),        # a process of its own
+        (f"echo y | {WIPE}", "a.bat", RYUK),        # so is each side of a pipe
+        (WIPE, "notes.txt", RYUK),                  # not known to be a script
+        ("del a & vssadmin delete shadows /all", "a.bat", SHADOW),
+        ("copy a b & certutil -decode a b", "a.bat", DECODE),
+        ("Remove-Item (vssadmin delete shadows /all)", "a.ps1", SHADOW),
+        ("echo vssadmin delete shadows /all > next.bat", "a.bat", SHADOW),
+    ],
+)
+def test_a_line_that_may_start_a_process_is_still_tried(text, name, title):
+    assert title in _titles(text, name)
+
+
+@pytest.mark.parametrize(
+    ("take", "use", "name"),
+    [
+        (TAKE, r"%temp%\tcm.tmp -decode a b", "a.bat"),
+        (r'copy /y "C:\Windows\System32\certutil.exe" "C:\my files\q.exe"',
+         r'start "" "C:\my files\q.exe" -decode a b', "a.bat"),
+        (r"ren c:\x\certutil.exe q.exe", r"c:\x\q -decode a b", "a.bat"),
+        (r"Copy-Item -Path C:\Windows\System32\certutil.exe -Destination $env:TMP\q.exe",
+         r"& $env:TMP\q.exe -decode a b", "a.ps1"),
+    ],
+)
+def test_a_renamed_program_keeps_its_rules(take, use, name):
+    assert DECODE in _titles(f"{take}\n{use}", name)
+    assert DECODE not in _titles(use, name)
+    assert DECODE not in _titles(f"{take}\nother.exe -decode a b", name)
+
+
+def test_a_new_name_does_not_satisfy_a_rule_on_the_file_name():
+    renames = rule_match._renames([TAKE.lower()])
+    line = r"%temp%\tcm.tmp -decode a b"
+    scene = rule_match._Scene(line, None, frozenset(), rule_match._original(line, renames))
+    want = {"CommandLine|contains": "-decode"}
+    by_version = {**want, "OriginalFileName": "CertUtil.exe"}
+    by_name = {**want, "Image|endswith": "\\certutil.exe"}
+    assert rule_match._holds(compile_detection({"s": by_version, "condition": "s"}), scene)
+    assert not rule_match._holds(compile_detection({"s": by_name, "condition": "s"}), scene)
+
+
+def test_following_renames_is_bounded():
+    lines = [f"copy a{i}.exe b{i}.exe" for i in range(5000)]
+    assert len(rule_match._renames(lines)) == rule_match.MAX_RENAMES
+
+
 # --- unknown facts never satisfy a rule ------------------------------------- #
 
 
@@ -164,6 +235,10 @@ def test_size_time_and_count_are_bounded():
     found = match_rules((every + "\n") * 50, "a.ps1")
     assert time.monotonic() - start < TIME_BUDGET + 3
     assert len(found) <= MAX_MATCHES
+    quotes = "copy a.exe b.exe\n" + ("copy \"'" + "\"' x" * 2000 + "\n") * 200
+    start = time.monotonic()
+    match_rules((quotes + every) * 4, "a.bat")
+    assert time.monotonic() - start < TIME_BUDGET + 3
     assert match_rules(" " * MAX_TEXT + "\nnet user /add someone") == []
 
 
@@ -172,6 +247,12 @@ def test_size_time_and_count_are_bounded():
 )
 def test_odd_text_does_not_raise(text):
     match_rules(text)
+
+
+@pytest.mark.parametrize("space", ["\u00a0", "\u3000", "\x1f", "@", "\"", "'", "&&;;"])
+def test_odd_spaces_in_a_script_do_not_raise(space):
+    text = f"copy {space} {space}\ndel;{space};x\nvssadmin delete shadows /all"
+    assert SHADOW in _titles(text, "a.bat")
 
 
 # --- the library itself ----------------------------------------------------- #

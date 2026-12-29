@@ -42,8 +42,9 @@ The open flaws, as of 2026-12-28. What the verdict labels claim is in [`SECURITY
   pieces or spread over lines are missed, and a command that is only quoted or commented out counts.
   Rules that need the parent process, the user or a regular expression are not tried. The rule library
   covers Windows process and PowerShell events only.
-- Some offered rules cannot fire: `del` and `copy` in a batch file and cmdlets such as `Copy-Item` start
-  no process, but process rules are still offered for them. A renamed system program is not recognised.
+- Some offered rules cannot fire. Cmdlets start no process, but only plain file commands (`copy`, `del`,
+  `Copy-Item`) are left out, because other lines may start one or plant a command that runs later.
+- A renamed program is followed only when the same file copies or renames it on one line, by its full name.
 - In the lab, offered rules fired on 30 of 44 attack tests and on 3 of 20 harmless commands
   ([`lab/measured/RESULTS.md`](lab/measured/RESULTS.md)). Expect less on real attacks.
 - A matched rule is not proof of harm: 44 of 222 scripts that ship with Windows met at least one rule.

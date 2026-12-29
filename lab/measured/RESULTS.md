@@ -59,8 +59,16 @@ The scorer first reported 7 false alarms. Four were a rule for `-ExecutionPolicy
 lab's own launch of each script. The scorer now ignores that launch for every test. This did not change
 any detection.
 
-## What to fix
+## Fixed since, on 2026-12-29
 
-1. Do not offer a command-line rule for a command that starts no process (`del`, `copy`, `Copy-Item`).
-2. Recognise a renamed system program, so that its own rules are offered.
-3. Rules on registry and file events would cover some of the nine gaps. The library has none.
+- Verdict no longer offers process rules for a script line that only handles files (`del`, `copy`, `Copy-Item`).
+- It follows a program that the file copies to a new name, so the renamed `certutil` gets its own rules.
+
+Checked against the events recorded in this run, not in a new one: 31 of 44 detected instead of 30, and
+offered rules that stayed quiet fell from 8 of 62 to 3 of 59. One newly offered rule was never searched
+for, so it is not counted. The result above stands as the measured one, because these fixes were made
+after seeing it.
+
+## Still open
+
+- Rules on registry and file events would cover some of the nine gaps. The library has none.

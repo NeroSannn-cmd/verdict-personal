@@ -10,6 +10,11 @@ condition: a rule that needs one is not reported, and an exclusion that needs
 one does not apply. Regular expressions are not evaluated, because the text
 comes from a hostile file.
 
+In a script, a line that only copies, moves or deletes files is not tried
+against process rules: the interpreter does that itself, so no process ever
+carries the line. A program that the file copies to a new name keeps its
+original name in its version data, which is what ``OriginalFileName`` reads.
+
 The result is advisory. It picks rules to offer and never affects the verdict.
 """
 
@@ -33,6 +38,7 @@ MAX_TEXT = 2 * 1024 * 1024  # characters of the file that are read
 MAX_LINE = 8192             # longer lines are cut, as Windows cuts command lines
 MAX_LINES_PER_RULE = 200    # lines tried for one rule
 MAX_MATCHES = 40
+MAX_RENAMES = 64            # copied programs that are followed
 TIME_BUDGET = 3.0           # seconds; a slow file loses rules, not its analysis
 
 _LEVELS = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
@@ -46,6 +52,18 @@ _POWERSHELL_TEXT = re.compile(
 )
 _POWERSHELL_NAME = re.compile(r"\.(?:ps1|psm1)(?:\.|$)", re.I)
 _BATCH_NAME = re.compile(r"\.(?:bat|cmd)(?:\.|$)", re.I)
+
+# File commands that cmd.exe and PowerShell carry out themselves. Commands that
+# store text (echo, set, Set-ItemProperty) are left out: the text may run later.
+_FILE_COMMANDS = frozenset({
+    "copy", "move", "ren", "rename", "del", "erase", "md", "mkdir", "rd", "rmdir",
+    "copy-item", "move-item", "rename-item", "remove-item", "cp", "cpi", "mv", "mi", "ri", "rm",
+})
+_COPIES = _FILE_COMMANDS - {"del", "erase", "md", "mkdir", "rd", "rmdir", "remove-item", "ri", "rm"}
+_COPY_PROGRAMS = frozenset({"xcopy", "xcopy.exe"})
+_WORDS = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s\"']+")
+_OPTION = re.compile(r"-[a-z]+|/[-a-z:]+")
+_RUNNERS = frozenset({"", "&", ".", "call", "start", "cmd", "cmd.exe"})
 
 
 # --------------------------------------------------------------------------- #
@@ -165,7 +183,7 @@ def _field(spec: str, raw: object) -> tuple:
     elif name == "ScriptBlockText":
         kind = "script"
     elif name in _PROGRAM_FIELDS:
-        kind = "program"
+        kind = "original" if name == "OriginalFileName" else "program"
     else:
         return _FALSE
     if not set(mods) <= _KNOWN_MODIFIERS:
@@ -298,10 +316,55 @@ class _Scene:
     line: str
     script: str | None       # the whole text, if the file is PowerShell
     hosts: frozenset[str]    # interpreters that would run this file
+    original: str = ""       # what the program was called before the file renamed it
 
 
 def _stem(name: str) -> str:
     return re.sub(r"\.(?:exe|dll|com|bin)$", "", name)
+
+
+def _name(path: str) -> str:
+    return re.split(r"[\\/]", path.strip("\"'"))[-1]
+
+
+def _starts_nothing(line: str, hosts: frozenset[str]) -> bool:
+    """Whether a script line only handles files, so that no process carries it.
+    Anything that could also start a program counts as starting one."""
+    if not hosts or "|" in line or "`" in line or "^" in line:
+        return False  # cmd.exe runs each side of a pipe in a process of its own
+    if "powershell" in hosts and ("(" in line or "{" in line):
+        return False
+    parts = [p.replace("@", " ", 1).split(None, 1) for p in re.split(r"[;&]", line)]
+    return all(p[0] in _FILE_COMMANDS for p in parts if p)
+
+
+def _renames(lines: list[str]) -> dict[str, str]:
+    """New name to old name, for each program the file copies or renames."""
+    out: dict[str, str] = {}
+    for line in lines:
+        if len(out) >= MAX_RENAMES:
+            break
+        first = line.lstrip("@ \t").split(None, 1)
+        if len(first) < 2 or first[0] not in _COPIES | _COPY_PROGRAMS:
+            continue
+        paths = [w for w in _WORDS.findall(first[1]) if not _OPTION.fullmatch(w)]
+        if len(paths) < 2:
+            continue
+        old, new = _name(paths[0]), _name(paths[1])
+        if old.endswith(".exe") and new and new != old:
+            out[new] = old
+    return out
+
+
+def _original(line: str, renames: dict[str, str]) -> str:
+    """The old name of the program this line starts, if the file renamed it."""
+    if not renames:
+        return ""
+    for word in _WORDS.findall(line.lstrip("@ \t")[:1024]):
+        name = _name(word)
+        if name not in _RUNNERS and not _OPTION.fullmatch(word):
+            return _stem(renames.get(name) or renames.get(name + ".exe") or "")
+    return ""
 
 
 def _program(value: _Value, scene: _Scene) -> bool:
@@ -341,6 +404,11 @@ def _holds(node: tuple, scene: _Scene) -> bool:
         return scene.script is not None and node[1].found_in(scene.script)
     if kind == "program":
         return _program(node[1], scene)
+    if kind == "original":
+        parts = node[1].parts
+        return _program(node[1], scene) or (
+            scene.original != "" and len(parts) == 1 and _stem(parts[0]) == scene.original
+        )
     if kind == "and":
         return all(_holds(n, scene) for n in node[1])
     if kind == "or":
@@ -427,6 +495,7 @@ def match_rules(text: str, filename: str | None = None) -> list[str]:
     # Source code doubles its backslashes, a network path starts with two: try both.
     single = text.replace("\\\\", "\\") if "\\\\" in text else None
     lines: list[str] | None = None
+    renames: dict[str, str] = {}
     deadline = time.monotonic() + TIME_BUDGET
     hits: list[LibraryRule] = []
     for rule in load_library().values():
@@ -445,11 +514,13 @@ def match_rules(text: str, filename: str | None = None) -> list[str]:
             lines += [
                 ln.replace("\\\\", "\\") for ln in lines if "\\\\" in ln
             ]
+            renames = _renames(lines)
+            lines = [ln for ln in lines if not _starts_nothing(ln, hosts)]
         tried = 0
         for line in lines:
             if not any(w in line for w in present):
                 continue
-            if _holds(rule.node, _Scene(line, None, hosts)):
+            if _holds(rule.node, _Scene(line, None, hosts, _original(line, renames))):
                 hits.append(rule)
                 break
             tried += 1
