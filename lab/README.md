@@ -58,6 +58,22 @@ A test counts as detected only if a rule that Verdict offered fired on a process
 test started. The lab's own launch of the file is ignored. Tests with a missing program or missing events are listed and left out of the rate.
 Checks that need no VM: `pytest lab/measured`, `python lab/guest/fake_splunk.py`.
 
+## Live demo
+
+With Verdict running and its Anthropic key set, from an administrator PowerShell:
+
+    lab\demo\Start-Demo.ps1 -Scenario simple
+    lab\demo\Start-Demo.ps1 -Scenario chain
+
+`simple` adds a local account. `chain` is a fake updater that hides `certutil` under a new name, comes
+back at every logon, leaves an administrator account and deletes the restore copies. The script uploads
+the sample to Verdict, goes back to the checkpoint `measured`, saves the offered rules as Splunk alerts,
+runs ordinary admin commands and then the sample inside the VM. Splunk raises the alerts itself, once a
+minute (Activity > Triggered Alerts). Nothing runs on the host. `demo/expected.json` holds the rules each
+sample should get. Splunk's trial licence includes alerts for 60 days, until about 2027-02-26.
+
+Checks that need no VM: `uv run --directory apps/api --extra dev pytest ../../lab/demo`.
+
 ## Convert an exported rule
 
     uv run --project lab/tooling --locked sigma convert -t splunk -p sysmon -p splunk_windows <rule.yml>

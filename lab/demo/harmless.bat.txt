@@ -1,0 +1,7 @@
+@echo off
+rem Ordinary administration with the same Windows tools the samples misuse. No alert should fire.
+certutil -hashfile C:\Windows\win.ini SHA256
+schtasks /query /fo LIST
+reg add HKCU\Software\ExampleApp /v Theme /t REG_SZ /d dark /f
+net user
+vssadmin list shadows

@@ -44,35 +44,63 @@ function Invoke-Sample {
     }
 }
 
-# Runs one search on this machine's Splunk and returns its rows.
-function Search-Splunk {
-    param([string]$Query, [pscredential]$Credential, [double]$Earliest, [double]$Latest, [string]$Server = 'https://127.0.0.1:8089')
+# Sends one request to this machine's Splunk and returns the reply as text.
+function Send-Splunk {
+    param([string]$Method, [string]$Url, [Collections.IDictionary]$Form, [pscredential]$Credential)
     if (-not ('LabCertificate' -as [type])) {
         # Splunk makes its own certificate. Only this machine is ever contacted.
         Add-Type 'public class LabCertificate : System.Net.ICertificatePolicy { public bool CheckValidationResult(System.Net.ServicePoint p, System.Security.Cryptography.X509Certificates.X509Certificate c, System.Net.WebRequest r, int e) { return r.RequestUri.IsLoopback; } }'
     }
     [Net.ServicePointManager]::CertificatePolicy = New-Object LabCertificate
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $web = [Net.WebRequest]::Create($Url)
+    $web.Method = $Method; $web.Timeout = 120000; $web.Proxy = $null
+    $login = $Credential.GetNetworkCredential()
+    $web.Headers['Authorization'] = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($login.UserName):$($login.Password)"))
+    if ($Form) {
+        $web.ContentType = 'application/x-www-form-urlencoded'
+        $body = [Text.Encoding]::UTF8.GetBytes((@($Form.Keys | ForEach-Object { "$_=" + [uri]::EscapeDataString([string]$Form[$_]) }) -join '&'))
+        $out = $web.GetRequestStream(); $out.Write($body, 0, $body.Length); $out.Close()
+    }
+    $reply = $web.GetResponse()
+    $reader = New-Object IO.StreamReader($reply.GetResponseStream(), [Text.Encoding]::UTF8)
+    try { $reader.ReadToEnd() } finally { $reader.Dispose(); $reply.Close() }
+}
+
+# Runs one search on this machine's Splunk and returns its rows.
+function Search-Splunk {
+    param([string]$Query, [pscredential]$Credential, [double]$Earliest, [double]$Latest, [string]$Server = 'https://127.0.0.1:8089')
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $form = [ordered]@{ search = "search $Query"; output_mode = 'json'; preview = 'false'
         earliest_time = $Earliest.ToString('F3', $inv); latest_time = $Latest.ToString('F3', $inv) }
-    $body = [Text.Encoding]::UTF8.GetBytes((@($form.Keys | ForEach-Object { "$_=" + [uri]::EscapeDataString($form[$_]) }) -join '&'))
-    $web = [Net.WebRequest]::Create("$Server/services/search/jobs/export")
-    $web.Method = 'POST'; $web.ContentType = 'application/x-www-form-urlencoded'; $web.Timeout = 120000
-    $web.Proxy = $null
-    $login = $Credential.GetNetworkCredential()
-    $web.Headers['Authorization'] = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($login.UserName):$($login.Password)"))
-    $out = $web.GetRequestStream(); $out.Write($body, 0, $body.Length); $out.Close()
-    $reply = $web.GetResponse()
-    $reader = New-Object IO.StreamReader($reply.GetResponseStream(), [Text.Encoding]::UTF8)
-    try { $lines = $reader.ReadToEnd() -split "`n" } finally { $reader.Dispose(); $reply.Close() }
-    foreach ($line in $lines) {
+    foreach ($line in (Send-Splunk POST "$Server/services/search/jobs/export" $form $Credential) -split "`n") {
         if (-not $line.Trim()) { continue }
         $item = $line | ConvertFrom-Json
         if ($item.PSObject.Properties['messages']) {
             foreach ($m in $item.messages) { if ($m.type -in 'ERROR', 'FATAL') { throw "Splunk: $($m.text)" } }
         }
         if ($item.PSObject.Properties['result']) { $item.result }
+    }
+}
+
+# Saves a search that Splunk runs every minute and that raises one alert when it finds something.
+function New-SplunkAlert {
+    param([string]$Name, [string]$Query, [pscredential]$Credential, [double]$Earliest, [string]$Server = 'https://127.0.0.1:8089')
+    $form = [ordered]@{
+        name = $Name; search = $Query; is_scheduled = 1; cron_schedule = '* * * * *'; output_mode = 'json'
+        'dispatch.earliest_time' = [string][long][Math]::Floor($Earliest); 'dispatch.latest_time' = 'now'
+        alert_type = 'number of events'; alert_comparator = 'greater than'; alert_threshold = 0
+        'alert.track' = 1; 'alert.severity' = 4; 'alert.suppress' = 1; 'alert.suppress.period' = '24h'
+    }
+    $null = Send-Splunk POST "$Server/servicesNS/nobody/search/saved/searches" $form $Credential
+}
+
+# The alerts Splunk has raised, by the name of their search.
+function Get-SplunkAlert {
+    param([pscredential]$Credential, [string]$Server = 'https://127.0.0.1:8089')
+    $reply = Send-Splunk GET "$Server/servicesNS/-/-/alerts/fired_alerts/-?output_mode=json&count=0" $null $Credential | ConvertFrom-Json
+    foreach ($e in @($reply.entry)) {
+        if ($e) { [pscustomobject]@{ name = $e.content.savedsearch_name; time = $e.content.trigger_time } }
     }
 }
 

@@ -12,9 +12,30 @@ from urllib.parse import parse_qs
 
 class Handler(BaseHTTPRequestHandler):
     asked = 0
+    saved: dict[str, dict] = {}
+
+    def do_GET(self) -> None:
+        """Every saved search has fired, as the list of fired alerts shows it."""
+        ok = self.path.startswith("/servicesNS/-/-/alerts/fired_alerts/-?output_mode=json")
+        entry = [
+            {"name": f"sid{n}", "content": {"savedsearch_name": name, "trigger_time": 7}}
+            for n, name in enumerate(self.saved)
+        ]
+        self.send_response(200 if ok else 404)
+        self.end_headers()
+        self.wfile.write(json.dumps({"entry": entry}).encode())
 
     def do_POST(self) -> None:
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        if self.path == "/servicesNS/nobody/search/saved/searches":
+            fields = {k: v[0] for k, v in form.items()}
+            good = fields["cron_schedule"] == "* * * * *" and fields["alert.track"] == "1"
+            good = good and fields["dispatch.earliest_time"] == "1790000000"
+            self.saved.update({fields["name"]: fields} if good else {})
+            self.send_response(201 if good else 400)
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
         query = form["search"][0]
         user = base64.b64decode(self.headers["Authorization"].split()[1]).decode()
         times = f"{form['earliest_time'][0]} {form['latest_time'][0]}"

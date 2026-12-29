@@ -1,0 +1,18 @@
+{
+ "simple": [
+  "New User Created Via Net.EXE"
+ ],
+ "chain": [
+  "Direct Autorun Keys Modification",
+  "File Decoded From Base64/Hex Via Certutil.EXE",
+  "File Encoded To Base64 Via Certutil.EXE",
+  "New User Created Via Net.EXE",
+  "Potential Persistence Attempt Via Run Keys Using Reg.EXE",
+  "Scheduled Task Creation Via Schtasks.EXE",
+  "Shadow Copies Deletion Using Operating Systems Utilities",
+  "Suspicious File Encoded To Base64 Via Certutil.EXE",
+  "Suspicious Schtasks Schedule Type With High Privileges",
+  "User Added to Local Administrators Group"
+ ],
+ "harmless": []
+}

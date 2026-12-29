@@ -1,0 +1,3 @@
+@echo off
+rem Synthetic lab sample: adds a local account. It runs only inside the isolated lab VM.
+net user demo_helper /add
