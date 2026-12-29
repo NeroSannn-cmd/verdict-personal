@@ -16,6 +16,7 @@ thread.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import uuid
@@ -26,7 +27,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from verdict_api.config import settings
-from verdict_api.schemas.analysis import AnalysisResult
+from verdict_api.schemas.analysis import AnalysisResult, ReportSummary
 
 logger = logging.getLogger("verdict.store")
 
@@ -55,6 +56,15 @@ DELETE FROM reports WHERE seq IN (
         FROM reports
     ) WHERE position > ? OR running > ?
 )
+"""
+
+# The few fields the list shows, read by SQLite so that a full store is not
+# parsed into 200 complete reports. A row that is not JSON gives NULL.
+_LIST = """
+SELECT analysis_id, CASE WHEN json_valid(CAST(report AS TEXT)) THEN json_extract(
+    CAST(report AS TEXT), '$.filename', '$.sha256', '$.size_bytes', '$.received_at',
+    '$.file_type.detected', '$.verdict.label') END
+FROM reports ORDER BY seq DESC LIMIT ?
 """
 
 
@@ -121,6 +131,24 @@ class ReportStore:
             # quote report content, so it is not logged.
             logger.warning("store: a stored report no longer parses")
             return None
+
+    def recent(self) -> list[ReportSummary]:
+        """One line per stored report, newest first. Unreadable rows are left out."""
+        with self._connect() as conn:
+            rows = conn.execute(_LIST, (self.max_entries,)).fetchall()
+        out: list[ReportSummary] = []
+        for analysis_id, fields in rows:
+            if fields is None:
+                continue
+            name, sha256, size, received, kind, label = json.loads(fields)
+            try:
+                out.append(ReportSummary(
+                    analysis_id=analysis_id, filename=name, sha256=sha256, size_bytes=size,
+                    received_at=received, file_type=kind, label=label,
+                ))
+            except ValidationError:
+                logger.warning("store: a stored report no longer parses")
+        return out
 
     def __len__(self) -> int:
         with self._connect() as conn:

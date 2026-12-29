@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from verdict_api import store
 from verdict_api.config import Settings, settings
 from verdict_api.main import app
-from verdict_api.schemas.analysis import AnalysisResult, FileType
+from verdict_api.schemas.analysis import AnalysisResult, FileType, LlmVerdict
 
 LOCAL = "http://127.0.0.1:8080"
 TEXT = b"plain harmless text, nothing to see"
@@ -185,7 +185,7 @@ def test_concurrent_writes_never_exceed_the_cap(tmp_path):
     assert len(s) == 5
 
 
-@pytest.mark.parametrize("operation", ["write", "read", "detections"])
+@pytest.mark.parametrize("operation", ["write", "read", "list", "detections"])
 async def test_a_locked_database_does_not_stall_the_event_loop(operation):
     """While another process holds the database, other requests still run."""
     existing = store.reports.add(_result()).analysis_id
@@ -197,6 +197,8 @@ async def test_a_locked_database_does_not_stall_the_event_loop(operation):
                 request = client.post("/v1/analyze", files={"file": ("a.txt", TEXT)})
             elif operation == "read":
                 request = client.get(f"/v1/reports/{existing}")
+            elif operation == "list":
+                request = client.get("/v1/reports")
             else:
                 request = client.get(f"/v1/detections/{existing}")
             task = asyncio.create_task(request)
@@ -258,3 +260,49 @@ def test_a_row_that_no_longer_parses_is_404(damaged):
     with closing(sqlite3.connect(settings.report_db_path)) as conn, conn:
         conn.execute("UPDATE reports SET report = ?", (damaged,))
     assert _client().get(f"/v1/reports/{analysis_id}").status_code == 404
+
+
+# -- the list ----------------------------------------------------------------- #
+
+
+def test_the_list_is_empty_then_newest_first_and_short():
+    client = _client()
+    assert client.get("/v1/reports").json() == []
+    first = _upload(client, name="first.txt").json()
+    second = _upload(client, name="second.txt").json()
+    listed = client.get("/v1/reports").json()
+    assert [r["analysis_id"] for r in listed] == [second["analysis_id"], first["analysis_id"]]
+    keys = ("analysis_id", "filename", "sha256", "size_bytes", "received_at")
+    assert listed[0] == {
+        **{k: second[k] for k in keys}, "file_type": second["file_type"]["detected"], "label": None,
+    }
+
+
+def test_the_list_shows_the_verdict_and_an_odd_name_as_data():
+    name = "x'); DROP TABLE reports;-- \u202egnp.exe"
+    verdict = LlmVerdict(label="suspicious", confidence=0.5, summary="s")
+    store.reports.add(_result(name).model_copy(update={"verdict": verdict}))
+    (row,) = store.reports.recent()
+    assert (row.filename, row.label) == (name, "suspicious")
+
+
+@pytest.mark.parametrize("damaged", [b"not json", b"", b"\xff\xfe", b"[1]", b'{"sha256": "short"}'])
+def test_a_damaged_row_does_not_hide_the_others(damaged):
+    bad = store.reports.add(_result("bad.txt")).analysis_id
+    store.reports.add(_result("good.txt"))
+    with closing(sqlite3.connect(settings.report_db_path)) as conn, conn:
+        conn.execute("UPDATE reports SET report = ? WHERE analysis_id = ?", (damaged, bad))
+    listed = _client().get("/v1/reports")
+    assert [r["filename"] for r in listed.json()] == ["good.txt"]
+
+
+def test_the_list_is_never_longer_than_the_store_keeps(tmp_path):
+    s = store.ReportStore(tmp_path / "r.db", max_entries=3)
+    for i in range(5):
+        s.add(_result(f"{i}.txt"))
+    assert [r.filename for r in s.recent()] == ["4.txt", "3.txt", "2.txt"]
+
+
+def test_a_foreign_page_cannot_read_the_list():
+    r = _client().get("/v1/reports", headers={"origin": "https://a.example.com"})
+    assert r.status_code == 403

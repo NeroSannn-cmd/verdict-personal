@@ -37,6 +37,7 @@ for (const [method, path] of [
   ["POST", "v1/analyze"],
   ["GET", `v1/reports/${ID}`],
   ["GET", `v1/detections/${ID}`],
+  ["GET", "v1/reports"],
 ] as const) {
   test(`forwards ${method} ${path}`, async () => {
     const { response, calls } = await send(method, path);
@@ -53,7 +54,9 @@ for (const [method, path] of [
   ["POST", "v1/analyze/"],
   ["POST", "v1/analyzeX"],
   ["GET", "v1/analyze/status/x"],
-  ["GET", "v1/reports"],
+  ["POST", "v1/reports"],
+  ["DELETE", "v1/reports"],
+  ["GET", "v1/reports/"],
   ["GET", "v1/me"],
   ["GET", "health"],
   ["GET", "openapi.json"],

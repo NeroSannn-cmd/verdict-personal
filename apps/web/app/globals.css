@@ -506,6 +506,74 @@ footer .sep {
   background: var(--pill-fg, var(--fg));
 }
 
+/* Stored reports: one linked row each. */
+.report-search {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.report-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.6rem;
+  padding: 0.5rem 0.9rem;
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--fg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.report-list {
+  list-style: none;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.report-list li + li {
+  border-top: 1px solid var(--border);
+}
+.report-list a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35rem 1rem;
+  padding: 0.9rem 1.2rem;
+  color: var(--fg);
+  text-decoration: none;
+}
+.report-list a:hover {
+  background: var(--accent-soft);
+}
+.report-list a:focus-visible {
+  outline-offset: -2px;
+}
+.report-list .verdict-pill {
+  grid-row: span 2;
+  font-size: 0.8rem;
+  padding: 0.25rem 0.7rem;
+}
+.report-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  font-size: 0.82rem;
+  color: var(--fg-dim);
+}
+.report-meta .mono {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+}
+
 @media (max-width: 560px) {
   .page {
     padding: 1.5rem 1.25rem 2rem;

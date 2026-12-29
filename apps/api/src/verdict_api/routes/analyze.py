@@ -4,6 +4,7 @@
 IOCs, YARA, optional reputation lookups, deterministic checks, optional model
 verdict. The report is stored under a new ``analysis_id`` and returned.
 
+``GET /v1/reports``: list the stored reports, newest first.
 ``GET /v1/reports/{analysis_id}``: fetch a stored report.
 
 Per-extractor failures land in ``AnalysisResult.errors[]`` and the route still
@@ -56,6 +57,7 @@ from verdict_api.schemas.analysis import (
     Coverage,
     FileType,
     IocBundle,
+    ReportSummary,
     is_valid_content_type,
 )
 from verdict_api.store import reports
@@ -566,6 +568,11 @@ async def analyze(
         return result.model_copy(
             update={"errors": [*result.errors, f"store: {e.__class__.__name__}"]}
         )
+
+
+@router.get("/reports", response_model=list[ReportSummary])
+async def list_reports() -> list[ReportSummary]:
+    return await run_in_threadpool(reports.recent)
 
 
 @router.get("/reports/{analysis_id}", response_model=AnalysisResult)

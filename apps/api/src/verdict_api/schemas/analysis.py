@@ -604,3 +604,15 @@ class AnalysisResult(BaseModel):
         unbounded list into a serialised envelope.
         """
         return [s[:_MAX_INDICATOR_LEN] for s in v[:64]]
+
+
+class ReportSummary(BaseModel):
+    """One line of the stored-report list: enough to recognise a file."""
+
+    analysis_id: str = Field(..., max_length=36)
+    filename: str | None = Field(None, max_length=255)
+    sha256: str = Field(..., pattern=r"^[a-f0-9]{64}$")
+    size_bytes: int = Field(..., ge=0)
+    received_at: datetime
+    file_type: DetectedType
+    label: VerdictLabel | None = None  # None: no model judged the file

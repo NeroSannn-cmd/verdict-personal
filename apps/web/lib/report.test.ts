@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  errorMessage, isAnalysisId, iocRows, reportText, safeHttps, verdictExplainer, verdictLabel,
-  yaraSha256, type AnalysisResult,
+  errorMessage, fileSize, findReports, isAnalysisId, iocRows, reportText, safeHttps, verdictExplainer, verdictLabel,
+  yaraSha256, type AnalysisResult, type ReportSummary,
 } from "./report.ts";
 
 const ID = "3f2b8c1e-9a4d-4e7b-8c2a-1d5f6a7b8c9d";
@@ -122,4 +122,23 @@ test("an empty coverage record, as an old report is served, says so", () => {
   const coverage = { complete: false, checked: [], not_checked: [] };
   const out = verdictExplainer(report({ verdict: { label: "clean" }, coverage }));
   assert.match(out!.body, /does not record what was checked/);
+});
+
+const LISTED = [
+  { filename: "Invoice.PDF", sha256: "ab".repeat(32), file_type: "pdf", label: "likely_malicious" },
+  { filename: null, sha256: "cd".repeat(32), file_type: "text", label: null },
+].map((r, i) => ({ ...r, analysis_id: String(i), size_bytes: 1, received_at: "" })) as ReportSummary[];
+
+test("stored reports are found by name, hash, type and verdict", () => {
+  const ids = (text: string): string[] => findReports(LISTED, text).map((r) => r.analysis_id);
+  assert.deepEqual(ids("  "), ["0", "1"]);
+  assert.deepEqual(ids("invoice"), ["0"]);
+  assert.deepEqual(ids("cdcd"), ["1"]);
+  assert.deepEqual(ids("likely mal"), ["0"]);
+  assert.deepEqual(ids("no verdict"), ["1"]);
+  assert.deepEqual(ids(".*"), []);
+});
+
+test("file sizes change unit at the boundary", () => {
+  assert.deepEqual([0, 1023, 1024, 1024 * 1024].map(fileSize), ["0 B", "1023 B", "1.0 KiB", "1.0 MiB"]);
 });

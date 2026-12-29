@@ -5,8 +5,36 @@
 
 import Link from "next/link";
 
-export function AppHeader({ active }: { active?: "analyze" }): React.JSX.Element {
-  const isActive = active === "analyze";
+function NavLink({
+  href,
+  label,
+  isActive,
+}: {
+  href: string;
+  label: string;
+  isActive: boolean;
+}): React.JSX.Element {
+  return (
+    <Link
+      href={href}
+      aria-current={isActive ? "page" : undefined}
+      style={{
+        fontFamily: "var(--font-geist-sans)",
+        fontSize: "0.9rem",
+        textDecoration: "none",
+        padding: "0.35rem 0.7rem",
+        borderRadius: 7,
+        color: isActive ? "var(--fg)" : "var(--fg-dim)",
+        background: isActive ? "var(--bg-soft)" : "transparent",
+        border: `1px solid ${isActive ? "var(--border)" : "transparent"}`,
+      }}
+    >
+      {label}
+    </Link>
+  );
+}
+
+export function AppHeader({ active }: { active?: "analyze" | "reports" }): React.JSX.Element {
   return (
     <header className="topbar">
       <div className="brand">
@@ -42,22 +70,8 @@ export function AppHeader({ active }: { active?: "analyze" }): React.JSX.Element
       </div>
 
       <nav>
-        <Link
-          href="/analyze"
-          aria-current={isActive ? "page" : undefined}
-          style={{
-            fontFamily: "var(--font-geist-sans)",
-            fontSize: "0.9rem",
-            textDecoration: "none",
-            padding: "0.35rem 0.7rem",
-            borderRadius: 7,
-            color: isActive ? "var(--fg)" : "var(--fg-dim)",
-            background: isActive ? "var(--bg-soft)" : "transparent",
-            border: `1px solid ${isActive ? "var(--border)" : "transparent"}`,
-          }}
-        >
-          Analyze
-        </Link>
+        <NavLink href="/analyze" label="Analyze" isActive={active === "analyze"} />
+        <NavLink href="/reports" label="Reports" isActive={active === "reports"} />
       </nav>
     </header>
   );

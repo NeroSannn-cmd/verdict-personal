@@ -115,7 +115,7 @@ def test_reading_a_report_is_not_rate_limited():
 
 
 @pytest.mark.parametrize("path", [
-    "/v1/me", "/v1/reports", "/v1/feedback", "/metrics", "/v1/alerts/ingest",
+    "/v1/me", "/v1/feedback", "/metrics", "/v1/alerts/ingest",
     "/v1/dashboard/summary", "/v1/stream/alerts",
 ])
 def test_hosted_routes_are_gone(path):

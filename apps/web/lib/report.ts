@@ -133,6 +133,17 @@ export interface AnalysisResult {
   errors: string[];
 }
 
+/** One line of the stored-report list. */
+export interface ReportSummary {
+  analysis_id: string;
+  filename: string | null;
+  sha256: string;
+  size_bytes: number;
+  received_at: string;
+  file_type: string;
+  label: LlmVerdict["label"] | null;
+}
+
 /** One row of the indicator table. */
 export interface Ioc {
   type: string;
@@ -265,4 +276,21 @@ export function verdictExplainer(report: AnalysisResult): { title: string; body:
     };
   }
   return null;
+}
+
+/** The listed reports whose name, hash, type or verdict holds the text. */
+export function findReports(reports: ReportSummary[], text: string): ReportSummary[] {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return reports;
+  return reports.filter((r) =>
+    [r.filename ?? "", r.sha256, r.file_type, verdictLabel(r.label && { label: r.label })].some(
+      (field) => field.toLowerCase().includes(wanted),
+    ),
+  );
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kib = bytes / 1024;
+  return kib < 1024 ? `${kib.toFixed(1)} KiB` : `${(kib / 1024).toFixed(1)} MiB`;
 }

@@ -1,7 +1,7 @@
 // apps/web/lib/api-proxy.ts
 //
 // The browser cannot call the API (it sends no CORS headers), so the web server
-// forwards three routes to it and nothing else. The upstream URL is built from
+// forwards four routes to it and nothing else. The upstream URL is built from
 // the configured base and a path that matched one of the patterns whole, so no
 // user input can name another route or host. The query string is dropped.
 
@@ -11,6 +11,7 @@ const UUID4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 const ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]> = [
   ["POST", /^v1\/analyze$/],
+  ["GET", /^v1\/reports$/],
   ["GET", new RegExp(`^v1/reports/${UUID4}$`)],
   ["GET", new RegExp(`^v1/detections/${UUID4}$`)],
 ];
