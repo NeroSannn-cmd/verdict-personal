@@ -2,7 +2,7 @@
 
 Made by the code in this repository with a **stub in place of the model**: the model
 text below is fixed filler, written to disagree with the evidence so that the override
-shows. No real model has been run. The input is a two-line script:
+shows. No real model was used for this page. The input is a two-line script:
 
 ```powershell
 # Harmless sample: example.com serves nothing.

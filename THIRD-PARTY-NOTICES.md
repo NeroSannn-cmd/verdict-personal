@@ -17,6 +17,14 @@ source link are recorded in `index.json` there.
 | [Azure/Azure-Sentinel](https://github.com/Azure/Azure-Sentinel), Copyright (c) Microsoft Corporation | MIT | [Azure-Sentinel-MIT.txt](third_party_licenses/Azure-Sentinel-MIT.txt) |
 | [reversinglabs/reversinglabs-yara-rules](https://github.com/reversinglabs/reversinglabs-yara-rules), Copyright (c) 2020 ReversingLabs | MIT | [reversinglabs-yara-rules-MIT.txt](third_party_licenses/reversinglabs-yara-rules-MIT.txt) |
 
+Messages about a match name the rule's authors, as the Detection Rule License asks.
+
+## Lab tests
+
+`lab/` names tests from [Atomic Red Team](https://github.com/redcanaryco/atomic-red-team), Copyright (c)
+2018 Red Canary, Inc., and adapts a few of its commands. MIT:
+[atomic-red-team-MIT.txt](third_party_licenses/atomic-red-team-MIT.txt). Its test files are not included.
+
 ## Fonts
 
 Geist and Geist Mono, in `apps/web/app/fonts/`, from

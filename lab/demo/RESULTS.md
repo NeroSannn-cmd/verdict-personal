@@ -23,6 +23,19 @@ with its real model, and Splunk raised the alerts itself from searches it runs o
 | Makes that account an administrator | User Added to Local Administrators Group |
 | Deletes all shadow copies | Shadow Copies Deletion Using Operating Systems Utilities |
 
+The rules are SigmaHQ's, under the Detection Rule License 1.1, by:
+
+- Direct Autorun Keys Modification: Victor Sergeev, Daniil Yugoslavskiy, oscd.community, Swachchhanda Shrawan Poudel (Nextron Systems)
+- File Decoded From Base64/Hex Via Certutil.EXE: Florian Roth (Nextron Systems), Jonhnathan Ribeiro, oscd.community
+- File Encoded To Base64 Via Certutil.EXE: Florian Roth (Nextron Systems), Jonhnathan Ribeiro, oscd.community, Nasreddine Bencherchali (Nextron Systems)
+- New User Created Via Net.EXE: Endgame, JHasenbusch (adapted to Sigma for oscd.community)
+- Potential Persistence Attempt Via Run Keys Using Reg.EXE: Florian Roth (Nextron Systems), Swachchhanda Shrawan Poudel (Nextron Systems)
+- Scheduled Task Creation Via Schtasks.EXE: Florian Roth (Nextron Systems)
+- Shadow Copies Deletion Using Operating Systems Utilities: Florian Roth (Nextron Systems), Michael Haag, Teymur Kheirkhabarov, Daniil Yugoslavskiy, oscd.community, Andreas Hunkeler (@Karneades)
+- Suspicious File Encoded To Base64 Via Certutil.EXE: Nasreddine Bencherchali (Nextron Systems)
+- Suspicious Schtasks Schedule Type With High Privileges: Nasreddine Bencherchali (Nextron Systems)
+- User Added to Local Administrators Group: Florian Roth (Nextron Systems), Nasreddine Bencherchali (Nextron Systems)
+
 ## How far to trust this
 
 - It is a demonstration, not a measurement. The samples were written for it, and the rules each should

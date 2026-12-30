@@ -18,7 +18,7 @@ The source is OSV (https://api.osv.dev), a free, no-key vulnerability database
 that ingests the public CVE List via record aliases. ``GET /v1/vulns/{id}``
 resolves a CVE/GHSA id directly. Crucially we egress **only the CVE id string**
 — a public identifier the model already emitted — never any user sample, IOC,
-or file content. That keeps this PDPA-clean: nothing user-private leaves.
+or file content. Nothing private to the user leaves.
 
 The "not found ≠ fake" rule
 ---------------------------

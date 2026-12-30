@@ -58,7 +58,9 @@ while ($true) {
     foreach ($a in @(Get-SplunkAlert $Splunk)) {
         if ($a.name -notin $rules.alert -or $seen.ContainsKey($a.name)) { continue }
         $seen[$a.name] = $a.time
-        Write-Host ('      ALERT  {0}' -f ($rules | Where-Object alert -eq $a.name).title) -ForegroundColor Red
+        $rule = $rules | Where-Object alert -eq $a.name
+        Write-Host "      ALERT  $($rule.title)" -ForegroundColor Red
+        Write-Host "             SigmaHQ rule by $($rule.author)"
     }
     if ($seen.Count -ge $rules.Count -or (Get-Date) -gt $limit) { break }
     Start-Sleep -Seconds 5
@@ -68,5 +70,5 @@ while ($true) {
     scenario = $demo.scenario; label = $demo.label; sha256 = $demo.sha256; offered = $rules.Count
     harmless_hits = $harmlessHits; harmless_alerts = $harmlessAlerts.Count
     hits = $hits; output = $run.Output
-    alerts = @($rules | Where-Object { $seen.ContainsKey($_.alert) } | ForEach-Object { [pscustomobject]@{ rule = $_.title; time = $seen[$_.alert] } })
+    alerts = @($rules | Where-Object { $seen.ContainsKey($_.alert) } | ForEach-Object { [pscustomobject]@{ rule = $_.title; author = $_.author; time = $seen[$_.alert] } })
 } | ConvertTo-Json -Depth 5 -Compress

@@ -83,11 +83,6 @@
 | 2026-12-27 | Never call a PDF or Office file `clean` (owner's choice; removes the Office part scan, the Word field list and the formula list) | Keep closing parser gaps | Clearing one means reading it exactly as Adobe or Office does, and each attack round found another gap. Cost: the app never clears a document |
 | 2026-12-27 | An OTX or URLhaus listing of a domain or address is not `malicious`; exact URLs and file hashes, ThreatFox and AbuseIPDB count as before | Allow-list popular domains | A plain file naming `example.com` read `suspicious`. An allow-list is never complete. Cost: a bad domain known only to these two feeds no longer raises the label by itself |
 | 2026-12-27 | Report model `claude-opus-5-6` at low effort with server-side refusal fallback (replaces `claude-sonnet-4-5`, which returned NotFound) | `claude-sonnet-5-6` (half the price) | The owner asked for a good model for the analysis. `REPORT_MODEL` changes it |
-
-## Dependencies (2026-12-25)
-Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
-advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
-Why: a smaller change to verify, and very new releases carry more supply-chain risk.
 | 2026-12-28 | SOC lab in one Hyper-V VM with no network adapter, with Splunk inside it | A host-only network, or Splunk on the host | Nothing to misconfigure, and files still move over PowerShell Direct. Cost: Splunk shares the machine under test |
 | 2026-12-28 | Splunk rather than Elastic for the lab | Elastic | One installer, and sigma-cli converts to it directly |
 | 2026-12-28 | A Sysmon config that logs every process start | A community config | Community configs filter events, which would look like missed detections. Cost: more noise |
@@ -108,3 +103,8 @@ Why: a smaller change to verify, and very new releases carry more supply-chain r
 | 2026-12-29 | In the live demo Splunk raises the alerts from saved searches made inside the VM | Only run the searches by hand; connect Verdict to Splunk | It shows real alerting, and the app still has no SIEM connector. Cost: up to a minute's wait, and it needs Splunk's 60-day trial |
 | 2026-12-30 | Keep today's behaviour for the last open questions: parsing in a separate process, `clean` only for `.txt`, `.md` and `.log` text, the lowest labels set by code, the container exemption, and the PDF action rules | Change any of them before finishing | They are tested as they are. What they miss is in `LIMITS.md` |
 | 2026-12-30 | Leave the matching of indicator rules, tool names and behaviour strings unchanged, and list its flaws | Tighten it now | It is detection logic, and a change would need a new measured run |
+
+## Dependencies (2026-12-25)
+Upgraded vulnerable packages before the first commit, to the lowest versions that fix every
+advisory `pip-audit` listed (for `urllib3` and `pypdf`, the ones approved), not the newest.
+Why: a smaller change to verify, and very new releases carry more supply-chain risk.

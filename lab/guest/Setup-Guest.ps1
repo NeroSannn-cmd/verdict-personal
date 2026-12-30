@@ -48,14 +48,14 @@ if (-not (Get-Service Splunkd -ErrorAction SilentlyContinue)) {
 
     # Splunk reads this file once at first start, stores a hash and deletes it. The password
     # is never put on a command line, where Sysmon would log it.
-    $plain = (New-Object Net.NetworkCredential('', $SplunkPassword)).Password
-    [IO.File]::WriteAllText("$local\user-seed.conf", "[user_info]`r`nUSERNAME = admin`r`nPASSWORD = $plain`r`n")
-    $plain = $null
-
-    Add-Content "$splunk\etc\splunk-launch.conf" "`r`nSPLUNK_BINDIP=127.0.0.1" -Encoding Ascii
-    [IO.File]::WriteAllText("$local\web.conf", "[settings]`r`nmgmtHostPort = 127.0.0.1:8089`r`nserver.socket_host = 127.0.0.1`r`n")
-    Copy-Item "$setup\inputs.conf" "$local\inputs.conf"
     try {
+        $plain = (New-Object Net.NetworkCredential('', $SplunkPassword)).Password
+        [IO.File]::WriteAllText("$local\user-seed.conf", "[user_info]`r`nUSERNAME = admin`r`nPASSWORD = $plain`r`n")
+        $plain = $null
+
+        Add-Content "$splunk\etc\splunk-launch.conf" "`r`nSPLUNK_BINDIP=127.0.0.1" -Encoding Ascii
+        [IO.File]::WriteAllText("$local\web.conf", "[settings]`r`nmgmtHostPort = 127.0.0.1:8089`r`nserver.socket_host = 127.0.0.1`r`n")
+        Copy-Item "$setup\inputs.conf" "$local\inputs.conf"
         Invoke-Checked "$splunk\bin\splunk.exe" @('start', '--accept-license', '--answer-yes', '--no-prompt')
     }
     finally {

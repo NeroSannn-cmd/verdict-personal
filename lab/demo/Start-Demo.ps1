@@ -20,21 +20,22 @@ $lab = Split-Path $PSScriptRoot
 $null = Get-VMSnapshot -VMName $VmName -Name $Checkpoint
 $results = Join-Path $env:USERPROFILE 'verdict-lab\results'
 New-Item -ItemType Directory -Path $results -Force | Out-Null
-$demoFile = Join-Path ([IO.Path]::GetTempPath()) 'verdict-demo.json'
+$demoFile = Join-Path ([IO.Path]::GetTempPath()) ('verdict-demo-{0}.json' -f [guid]::NewGuid().ToString('N'))
 
-Write-Host "Verdict is reading the sample '$Scenario'"
-& uv run --directory (Join-Path $lab '..\apps\api') python (Join-Path $PSScriptRoot 'prepare_demo.py') $Scenario --out $demoFile --api-port $ApiPort --web-port $WebPort
-if ($LASTEXITCODE) { throw 'The demo was not prepared. The VM was not touched.' }
-
-$vmLogin = Get-Credential -Message "Local administrator account INSIDE $VmName"
-$splunkLogin = Get-Credential -UserName admin -Message 'Splunk account INSIDE the VM'
-$clock = [Diagnostics.Stopwatch]::StartNew()
-Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
-Assert-NoNetwork $VmName
-if ((Get-VM $VmName).State -ne 'Running') { Start-VM $VmName }
-Write-Host 'Waiting for Windows and Splunk in the VM.'
-$session = Connect-Lab $VmName $vmLogin
+$session = $null
 try {
+    Write-Host "Verdict is reading the sample '$Scenario'"
+    & uv run --directory (Join-Path $lab '..\apps\api') python (Join-Path $PSScriptRoot 'prepare_demo.py') $Scenario --out $demoFile --api-port $ApiPort --web-port $WebPort
+    if ($LASTEXITCODE) { throw 'The demo was not prepared. The VM was not touched.' }
+
+    $vmLogin = Get-Credential -Message "Local administrator account INSIDE $VmName"
+    $splunkLogin = Get-Credential -UserName admin -Message 'Splunk account INSIDE the VM'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Restore-VMSnapshot -VMName $VmName -Name $Checkpoint -Confirm:$false
+    Assert-NoNetwork $VmName
+    if ((Get-VM $VmName).State -ne 'Running') { Start-VM $VmName }
+    Write-Host 'Waiting for Windows and Splunk in the VM.'
+    $session = Connect-Lab $VmName $vmLogin
     Copy-ToLab $session @((Join-Path $lab 'guest\LabGuest.ps1'), (Join-Path $PSScriptRoot 'Run-Demo.ps1'), $demoFile)
     $json = Invoke-Command -Session $session -ArgumentList (Split-Path $demoFile -Leaf), $splunkLogin {
         param($name, $login)
@@ -46,7 +47,10 @@ try {
         & C:\lab\run\Run-Demo.ps1 -DemoFile "C:\lab\run\$name" -Splunk $login
     }
 }
-finally { Remove-PSSession $session; Remove-Item -LiteralPath $demoFile }
+finally {
+    if ($session) { Remove-PSSession $session }
+    if (Test-Path -LiteralPath $demoFile) { Remove-Item -LiteralPath $demoFile }
+}
 
 $out = Join-Path $results ('demo-{0}-{1:yyyyMMdd-HHmmss}.json' -f $Scenario, (Get-Date))
 [IO.File]::WriteAllText($out, [string]$json)

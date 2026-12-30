@@ -12,7 +12,7 @@ than the genuine coverage gap it is.
 
 NVD (services.nvd.nist.gov) is NIST's authoritative, *complete* CVE database —
 every published CVE regardless of ecosystem. We use it as a SECOND-PASS
-fallback: only ids OSV could not confirm are looked up here. Same PDPA posture
+fallback: only ids OSV could not confirm are looked up here. Same privacy posture
 as OSV — we egress **only the public CVE id string** the model already emitted,
 never any user sample, IOC, or file content.
 

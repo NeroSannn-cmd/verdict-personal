@@ -164,7 +164,8 @@ text, to get markup or links into the report, or to put your own secrets into a 
 ## Your data
 
 With no keys set, the API sends nothing to outside services. Optional keys and what each sends
-are listed in [`.env.example`](.env.example).
+are listed in [`.env.example`](.env.example). With an Anthropic key, CVE ids in the model's answer are
+also looked up at OSV and NVD.
 
 Reputation lookups are off unless you turn them on. They remove userinfo, query and fragment
 from URLs and skip private addresses and names with no public top-level domain. Still sent: URL
