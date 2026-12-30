@@ -4,7 +4,7 @@ One rule, three tests, one run each. This shows that the chain works. It is too 
 precision, recall or a false positive rate.
 
 Rule: SigmaHQ "New User Created Via Net.EXE" (T1136.001), exported by Verdict for
-`sample-new-account.ps1.txt` and converted with sigma-cli. Verdict label: `suspicious`. Predictions were committed first (`e71457b`).
+`sample-new-account.ps1.txt` and converted with sigma-cli. Verdict label: `suspicious`. Predictions were committed first (`d53bdea`).
 
 | Test | Command | Sysmon logged it | Matching events | Result | Predicted |
 |---|---|---|---|---|---|

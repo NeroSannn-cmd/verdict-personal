@@ -2,7 +2,7 @@
 
 47 Atomic Red Team tests in 8 techniques and 20 ordinary admin commands. Each ran once, as a file, in
 the isolated VM with Defender off. Verdict picked the rules from its 860 SigmaHQ rules. The picks and
-predictions were committed first (`306c88b`).
+predictions were committed first (`fcfd055`).
 
 **A rule that Verdict offered fired on 30 of 44 valid attack tests: 68% (95% range 53% to 80%).
 3 of 20 harmless commands raised an alert: 15% (5% to 36%).**

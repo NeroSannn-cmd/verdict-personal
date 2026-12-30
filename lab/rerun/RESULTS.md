@@ -1,7 +1,7 @@
 # Re-run results, 2026-12-28
 
 Twelve harmless commands, one run each, in the isolated VM. Verdict's own matcher chose the rules,
-from 860 SigmaHQ rules. Predictions were committed first (`5bf6662`).
+from 860 SigmaHQ rules. Predictions were committed first (`ec08af8`).
 
 **All 12 results were as predicted.** All 11 rules fired on the commands they were offered for, and on
 nothing else. Splunk held the event of every command, so a quiet rule was really quiet.
@@ -35,7 +35,7 @@ nothing else. Splunk held the event of every command, so a quiet rule was really
   it reads PowerShell script-block logs, which the lab does not collect yet.
 - **Noise:** reading the Run key is ordinary administration, and the published rule still fires.
 - **Runner fault, fixed:** the runner called `reg add` valid without having seen its event, because it
-  counted the console host. The event is in Splunk, matched by its command line. Fixed in `83ddc97`; the
+  counted the console host. The event is in Splunk, matched by its command line. Fixed in `efadaa7`; the
   fixed runner has not been run in the VM.
 - The first search used a real-time range, where only the first rule runs. The scored one used the last
   four hours.
