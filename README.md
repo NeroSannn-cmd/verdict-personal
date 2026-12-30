@@ -41,7 +41,7 @@ table above. [Demo results](lab/demo/RESULTS.md) · [How the lab is built and is
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     F[Suspicious file] --> P[Parsers<br/>separate process, time and memory limits]
     P --> E[Findings<br/>strings, indicators, structure]
     E --> M[Claude model<br/>optional]
