@@ -1,7 +1,74 @@
-# Verdict (personal portfolio version)
+# Verdict
 
-A file triage tool that runs on your own machine. Upload a file, and it reads it without running
-it and reports what it found.
+**Upload a suspicious file. Verdict reads it without running it, explains what it found, and picks
+detection rules for it. An isolated lab then checks that those rules fire on the real behaviour.**
+
+The app runs on your own machine (Python and FastAPI, Next.js). With an Anthropic key, a Claude model gives
+the label, which also unlocks the rules, and code limits what it may say. With no keys set,
+nothing is sent out.
+
+![Verdict's report on the fake updater: likely malicious, with a summary and the strings behind it](docs/images/report.png)
+
+## Does it work?
+
+47 public attack tests (Atomic Red Team) and 20 ordinary admin commands ran in an isolated Windows VM
+with Sysmon and Splunk. The picks and predictions were committed before the run.
+
+| | Result | 95% range |
+|---|---|---|
+| Attack tests where a rule Verdict picked fired | **30 of 44 (68%)** | 53% to 80% |
+| Harmless commands that raised an alert | **3 of 20 (15%)** | 5% to 36% |
+
+Three of the 47 tests could not run in that VM and are left out. The tests favour the rules, because the
+rules' authors use the same test set, so expect less on real attacks.
+[Full results, with every kind of miss](lab/measured/RESULTS.md).
+
+## The live demo
+
+One command takes a sample from upload to alert: Verdict picks the rules, they are saved as Splunk alerts
+in the VM, and Splunk raises the alerts by itself when the sample runs there.
+
+| Scenario | What the sample does | Harmless script | Sample |
+|---|---|---|---|
+| Simple | Adds a local account | 0 alerts | 1 of 1 rules alerted |
+| Chain | A fake updater: renames a Windows tool, returns at every logon, adds an administrator, deletes restore copies | 0 alerts | 10 of 10 rules alerted |
+
+![Splunk's Triggered Alerts page after the chain scenario, 8 of its 10 alerts in view](docs/images/splunk-alerts.png)
+
+Both samples were written for this demo, so it shows that the whole path works. It is not a detection rate; that is the
+table above. [Demo results](lab/demo/RESULTS.md) · [How the lab is built and isolated](lab/README.md)
+
+## How it works
+
+```mermaid
+flowchart LR
+    F[Suspicious file] --> P[Parsers<br/>separate process, time and memory limits]
+    P --> E[Findings<br/>strings, indicators, structure]
+    E --> M[Claude model<br/>optional]
+    E --> G[Code sets the lowest<br/>and highest label]
+    M --> G
+    G --> R[Report]
+    E --> D[Rule matcher<br/>860 SigmaHQ rules]
+    G --> D
+    D --> K[Detection pack]
+    K -. lab scripts .-> S
+    subgraph VM[Isolated VM, no network adapter]
+        S[Splunk alerts]
+        Y[Sysmon] --> S
+        X[Sample runs here only] --> Y
+    end
+```
+
+Three choices matter most:
+
+- **The file is treated as hostile.** It may try to crash the parsers, or talk the model into a kinder
+  answer. The model cannot lower the label below what code found.
+- **The model writes no detection logic.** Rules come from SigmaHQ's published library or are built by
+  code, and a SigmaHQ rule is offered only if the file meets the rule's own conditions.
+- **`clean` has to be earned.** A file that was not checked in full never gets that label,
+  apart from a short built-in list of known Windows files.
+
+The reasons behind these and other choices are in [`DECISIONS.md`](DECISIONS.md).
 
 ## Run it
 

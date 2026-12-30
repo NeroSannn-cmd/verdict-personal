@@ -1,10 +1,10 @@
 # Known limits
 
-The open flaws, as of 2026-12-28. What the verdict labels claim is in [`SECURITY.md`](SECURITY.md).
+The open flaws, as of 2026-12-30. What the verdict labels claim is in [`SECURITY.md`](SECURITY.md).
 
 ## Verdicts and coverage
 
-- The real model has been run on one small text file only (triage and enrichment on Haiku 4.5,
+- The real model has been run only on a few small text files and scripts (triage and enrichment on Haiku 4.5,
   report on `claude-opus-5-6`). Long reports and refusals have not been seen live.
 - On 300 Windows System32 programs: 90 were checked in full, 50 could be `clean`, and 6 were raised
   to `suspicious`.

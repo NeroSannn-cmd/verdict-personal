@@ -6,7 +6,7 @@ Nothing here is part of the app, and the app has no SIEM connector.
 
 **Status: measured run done. Verdict's picks detected 30 of 44 valid attack tests and raised 3 false
 alarms in 20 harmless commands. Read `measured/RESULTS.md` for what that does and does not show.
-Earlier runs: `pilot/RESULTS.md`, `rerun/RESULTS.md`.**
+The live demo also ran: `demo/RESULTS.md`. Earlier runs: `pilot/RESULTS.md`, `rerun/RESULTS.md`.**
 
 ## Isolation
 
