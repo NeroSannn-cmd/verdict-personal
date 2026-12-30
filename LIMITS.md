@@ -53,6 +53,14 @@ The open flaws, as of 2026-12-30. What the verdict labels claim is in [`SECURITY
   characters. The report does not say so.
 - Splunk and Sentinel rules, and YARA rules for a technique, are still chosen by technique alone. Their
   text says "not confirmed against this file".
+- Rules built from a file's own indicators carry every public-looking domain, address, link and hash found
+  in it, harmless ones included. Read them before use.
+- Those rules match loosely in places. The Sigma rule finds a domain anywhere in a web address, the Sentinel
+  rule also matches its subdomains, and the YARA rule matches inside longer text but only in the same case.
+- The report's list of abused Windows tools needs the `.exe` ending. Behaviour strings such as `sdelete` also
+  match inside longer words.
+- One starter YARA rule (`Invoke-WebRequest`) is slow on hostile text. If it times out its match is lost, and
+  the report says so.
 - The macro limits patch private functions of oletools 0.60.2 and olefile 0.47. Rerun
   `tests/test_ole_limits.py`, `test_ole_tables.py` and `test_zip_limits.py` on any upgrade.
 - The parser process is not a sandbox. On macOS the memory cap is not enforced.
