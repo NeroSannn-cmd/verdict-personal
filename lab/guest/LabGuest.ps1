@@ -62,7 +62,15 @@ function Send-Splunk {
         $body = [Text.Encoding]::UTF8.GetBytes((@($Form.Keys | ForEach-Object { "$_=" + [uri]::EscapeDataString([string]$Form[$_]) }) -join '&'))
         $out = $web.GetRequestStream(); $out.Write($body, 0, $body.Length); $out.Close()
     }
-    $reply = $web.GetResponse()
+    try { $reply = $web.GetResponse() }
+    catch [Net.WebException] {
+        $refusal = $_.Exception.Response
+        if (-not $refusal) { throw }
+        # Splunk gives its reason in the body, which the exception leaves out.
+        $reader = New-Object IO.StreamReader($refusal.GetResponseStream(), [Text.Encoding]::UTF8)
+        try { $why = $reader.ReadToEnd() } finally { $reader.Dispose(); $refusal.Close() }
+        throw "Splunk answered $([int]$refusal.StatusCode): $($why.Substring(0, [Math]::Min(600, $why.Length)))"
+    }
     $reader = New-Object IO.StreamReader($reply.GetResponseStream(), [Text.Encoding]::UTF8)
     try { $reader.ReadToEnd() } finally { $reader.Dispose(); $reply.Close() }
 }
@@ -86,11 +94,13 @@ function Search-Splunk {
 # Saves a search that Splunk runs every minute and that raises one alert when it finds something.
 function New-SplunkAlert {
     param([string]$Name, [string]$Query, [pscredential]$Credential, [double]$Earliest, [string]$Server = 'https://127.0.0.1:8089')
+    # In dispatch.earliest_time an absolute time must be a formatted date; the search itself takes seconds.
+    $start = [long][Math]::Floor($Earliest)
     $form = [ordered]@{
-        name = $Name; search = $Query; is_scheduled = 1; cron_schedule = '* * * * *'; output_mode = 'json'
-        'dispatch.earliest_time' = [string][long][Math]::Floor($Earliest); 'dispatch.latest_time' = 'now'
+        name = $Name; search = "earliest=$start $Query"; is_scheduled = 1; cron_schedule = '* * * * *'; output_mode = 'json'
+        'dispatch.earliest_time' = '-1h'; 'dispatch.latest_time' = 'now'
         alert_type = 'number of events'; alert_comparator = 'greater than'; alert_threshold = 0
-        'alert.track' = 1; 'alert.severity' = 4; 'alert.suppress' = 1; 'alert.suppress.period' = '24h'
+        'alert.track' = 'true'; 'alert.digest_mode' = 1; 'alert.severity' = 4; 'alert.suppress' = 1; 'alert.suppress.period' = '24h'
     }
     $null = Send-Splunk POST "$Server/servicesNS/nobody/search/saved/searches" $form $Credential
 }
@@ -113,7 +123,7 @@ function Wait-SplunkAnswer {
     while ($true) {
         try { $null = Search-Splunk 'index=main | head 1' $Credential 0 1 $Server; return }
         catch {
-            if ("$_" -match '401') {
+            if ("$_" -match 'answered 401') {
                 $refused++
                 if ($refused -ge 3) { throw "Splunk refused the login of '$($Credential.UserName)' three times. Check the Splunk password." }
             }

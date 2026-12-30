@@ -29,12 +29,15 @@ class Handler(BaseHTTPRequestHandler):
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         if self.path == "/servicesNS/nobody/search/saved/searches":
             fields = {k: v[0] for k, v in form.items()}
-            good = fields["cron_schedule"] == "* * * * *" and fields["alert.track"] == "1"
-            good = good and fields["dispatch.earliest_time"] == "1790000000"
+            good = fields["cron_schedule"] == "* * * * *" and fields["alert.track"] == "true"
+            # savedsearches.conf wants a formatted or relative time here, not plain seconds.
+            good = good and fields["dispatch.earliest_time"] == "-1h"
+            good = good and fields["search"].startswith("earliest=1790000000 ")
             self.saved.update({fields["name"]: fields} if good else {})
             self.send_response(201 if good else 400)
             self.end_headers()
-            self.wfile.write(b"{}")
+            why = {} if good else {"messages": [{"type": "ERROR", "text": "bad time"}]}
+            self.wfile.write(json.dumps(why).encode())
             return
         query = form["search"][0]
         user = base64.b64decode(self.headers["Authorization"].split()[1]).decode()

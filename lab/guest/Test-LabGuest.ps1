@@ -48,5 +48,6 @@ Show-Check 'no alert yet is empty, not an error' (@(Get-SplunkAlert $login $Serv
 New-SplunkAlert 'Verdict 01 a & b' 'x="*y*"' $login 1790000000.9 $Server
 $fired = @(Get-SplunkAlert $login $Server)
 Show-Check 'an alert is saved with its schedule and read back by name' ($fired.Count -eq 1 -and $fired[0].name -eq 'Verdict 01 a & b' -and $fired[0].time -eq 7)
-Show-Check 'an alert Splunk refuses stops the run' ((Get-Failure { New-SplunkAlert 'z' 'x' $login 5 $Server }) -like '*400*')
+Show-Check 'an alert Splunk refuses stops the run and shows the reason' ((Get-Failure { New-SplunkAlert 'z' 'x' $login 5 $Server }) -like '*400*bad time*')
+Show-Check 'no answer at all is still an error' ((Get-Failure { Get-SplunkAlert $login 'http://127.0.0.1:1' }) -ne '')
 if ($script:failed) { exit 1 }
