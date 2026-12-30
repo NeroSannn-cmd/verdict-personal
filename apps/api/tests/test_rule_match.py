@@ -242,6 +242,14 @@ def test_size_time_and_count_are_bounded():
     assert match_rules(" " * MAX_TEXT + "\nnet user /add someone") == []
 
 
+def test_one_rule_cannot_outlast_the_time_limit():
+    words = max((r.needed for r in load_library().values()), key=len)
+    text = "\n".join(sorted(words)) + "\n"
+    start = time.monotonic()
+    match_rules(text + "a\n" * ((MAX_TEXT - len(text)) // 2))
+    assert time.monotonic() - start < TIME_BUDGET + 3
+
+
 @pytest.mark.parametrize(
     "text", ["\x00" * 50, "\ud800 net user", "\\" * 9999, "net user /add \u202e", "*?[("]
 )

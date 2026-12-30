@@ -482,7 +482,7 @@ function ObservedTechniqueAdvisory({
     <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
       <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
         <span style={{ fontWeight: 600, fontSize: "0.9rem", color: "var(--fg)" }}>
-          Other techniques observed (no rule in the library fits)
+          Other techniques observed (no rule offered)
         </span>
         <span style={{ color: "var(--fg-dim)", fontSize: "0.78rem", lineHeight: 1.45 }}>
           These ATT&CK techniques were detected in the sample, but we don&apos;t

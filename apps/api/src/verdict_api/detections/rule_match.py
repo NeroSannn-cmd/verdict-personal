@@ -517,7 +517,10 @@ def match_rules(text: str, filename: str | None = None) -> list[str]:
             renames = _renames(lines)
             lines = [ln for ln in lines if not _starts_nothing(ln, hosts)]
         tried = 0
-        for line in lines:
+        for n, line in enumerate(lines):
+            # One rule can need hundreds of words, so many lines take seconds by themselves.
+            if n % 1000 == 999 and time.monotonic() > deadline:
+                break
             if not any(w in line for w in present):
                 continue
             if _holds(rule.node, _Scene(line, None, hosts, _original(line, renames))):
